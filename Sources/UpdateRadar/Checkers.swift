@@ -1,0 +1,418 @@
+import Foundation
+
+// MARK: - 通用 HTTP
+
+enum HTTP {
+    static func data(from url: URL, timeout: TimeInterval = 20) async throws -> Data {
+        var req = URLRequest(url: url)
+        req.timeoutInterval = timeout
+        req.setValue("UpdateRadar/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
+            throw URLError(.badServerResponse)
+        }
+        return data
+    }
+}
+
+// MARK: - 子进程
+
+enum Shell {
+    @discardableResult
+    static func run(
+        _ executable: String,
+        _ args: [String],
+        env: [String: String]? = nil,
+        onLine: ((String) -> Void)? = nil
+    ) async -> (code: Int32, output: String) {
+        await withCheckedContinuation { (cont: CheckedContinuation<(code: Int32, output: String), Never>) in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: executable)
+            process.arguments = args
+            if let env {
+                var e = ProcessInfo.processInfo.environment
+                e.merge(env) { _, new in new }
+                process.environment = e
+            }
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            let lock = NSLock()
+            var buffer = Data()
+            var resumed = false
+
+            pipe.fileHandleForReading.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                guard !chunk.isEmpty else { return }
+                lock.lock(); buffer.append(chunk); lock.unlock()
+                if let text = String(data: chunk, encoding: .utf8), let onLine {
+                    for line in text.split(separator: "\n") where !line.isEmpty {
+                        onLine(String(line))
+                    }
+                }
+            }
+
+            process.terminationHandler = { proc in
+                pipe.fileHandleForReading.readabilityHandler = nil
+                lock.lock()
+                let already = resumed
+                resumed = true
+                let existing = buffer
+                lock.unlock()
+                if already { return }
+                let tail = pipe.fileHandleForReading.readDataToEndOfFile()
+                var all = existing
+                all.append(tail)
+                let out = String(data: all, encoding: .utf8) ?? ""
+                cont.resume(returning: (proc.terminationStatus, out))
+            }
+
+            do {
+                try process.run()
+            } catch {
+                lock.lock(); resumed = true; lock.unlock()
+                cont.resume(returning: (-1, error.localizedDescription))
+            }
+        }
+    }
+}
+
+// MARK: - Mac App Store
+
+struct StoreLookup {
+    let version: String
+    let trackId: String
+    let pageURL: String?
+    let releaseNotes: String?
+}
+
+enum AppStoreChecker {
+    static func lookup(bundleId: String) async -> StoreLookup? {
+        guard !bundleId.isEmpty,
+              let encoded = bundleId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
+        else { return nil }
+
+        for country in ["cn", "us"] {
+            guard let url = URL(string: "https://itunes.apple.com/lookup?bundleId=\(encoded)&country=\(country)") else { continue }
+            guard let data = try? await HTTP.data(from: url),
+                  let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let count = json["resultCount"] as? Int, count > 0,
+                  let results = json["results"] as? [[String: Any]],
+                  let first = results.first
+            else { continue }
+
+            let version = (first["version"] as? String) ?? ""
+            guard !version.isEmpty else { continue }
+            let trackId = (first["trackId"] as? Int).map(String.init) ?? ""
+            return StoreLookup(
+                version: version,
+                trackId: trackId,
+                pageURL: first["trackViewUrl"] as? String,
+                releaseNotes: first["releaseNotes"] as? String
+            )
+        }
+        return nil
+    }
+
+    /// 用 mas 升级（需要 App Store 已登录）
+    static func upgradeWithMas(storeID: String, onLine: @escaping (String) -> Void) async -> (ok: Bool, output: String) {
+        let masPath = "/opt/homebrew/bin/mas"
+        guard FileManager.default.fileExists(atPath: masPath) else {
+            return (false, "未安装 mas，无法自动更新 App Store 应用")
+        }
+        let result = await Shell.run(masPath, ["upgrade", storeID], onLine: onLine)
+        return (result.code == 0, result.output)
+    }
+}
+
+// MARK: - Homebrew
+
+struct CaskInfo {
+    let token: String
+    let version: String
+    let appNames: [String]
+    let homepage: String?
+    /// 通过 pkg 安装时，cask 里记录的 package id / bundle id
+    let quitBundleIds: [String]
+    /// 是否为 pkg 安装（安装时需要管理员密码，不适合无人值守自动安装）
+    let isPkg: Bool
+    /// 官方安装包直链（dmg / zip）
+    let downloadURL: String?
+    let sha256: String?
+}
+
+enum HomebrewChecker {
+    static let brewPath = "/opt/homebrew/bin/brew"
+
+    static var isAvailable: Bool {
+        FileManager.default.fileExists(atPath: brewPath)
+    }
+
+    /// 本机用 brew 装过的 cask
+    static func installedCaskTokens() async -> Set<String> {
+        guard isAvailable else { return [] }
+        let r = await Shell.run(brewPath, ["list", "--cask"])
+        guard r.code == 0 else { return [] }
+        let tokens = r.output
+            .split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        return Set(tokens)
+    }
+
+    static func fetchCask(token: String) async -> CaskInfo? {
+        guard let url = URL(string: "https://formulae.brew.sh/api/cask/\(token).json") else { return nil }
+        guard let data = try? await HTTP.data(from: url),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return nil }
+        if json["token"] == nil { return nil }
+
+        let version = (json["version"] as? String) ?? ""
+        guard !version.isEmpty else { return nil }
+
+        var appNames: [String] = []
+        var quitBundleIds: [String] = []
+        var isPkg = false
+        if let artifacts = json["artifacts"] as? [[String: Any]] {
+            for art in artifacts {
+                if let appValue = art["app"] {
+                    appNames.append(contentsOf: names(from: appValue))
+                }
+                if art["pkg"] != nil { isPkg = true }
+                if let uninstallList = art["uninstall"] as? [[String: Any]] {
+                    for item in uninstallList {
+                        if let quit = item["quit"] as? String {
+                            quitBundleIds.append(quit)
+                        }
+                        if let pkgutil = item["pkgutil"] as? String {
+                            quitBundleIds.append(pkgutil)
+                        }
+                    }
+                }
+            }
+        }
+        return CaskInfo(
+            token: (json["token"] as? String) ?? token,
+            version: version,
+            appNames: appNames,
+            homepage: json["homepage"] as? String,
+            quitBundleIds: quitBundleIds,
+            isPkg: isPkg,
+            downloadURL: json["url"] as? String,
+            sha256: json["sha256"] as? String
+        )
+    }
+
+    private static func names(from value: Any) -> [String] {
+        var out: [String] = []
+        if let s = value as? String { out.append(s) }
+        if let arr = value as? [Any] {
+            for item in arr {
+                if let s = item as? String { out.append(s) }
+                if let d = item as? [String: Any] {
+                    for key in ["target", "app", "name"] {
+                        if let s = d[key] as? String { out.append(s) }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /// 中文名到 cask token 的固定映射（其余靠英文名推测）
+    static let knownTokens: [String: String] = [
+        "哔哩哔哩": "bilibili",
+        "抖音": "douyin",
+        "钉钉": "dingtalk",
+        "微信": "wechat",
+        "WeChat": "wechat",
+        "网易邮箱大师": "mailmaster",
+        "迅雷": "thunder",
+        "CAD快速看图": "cadreader",
+        "剪映专业版": "videofusion",
+        "VideoFusion-macOS": "videofusion",
+        "阿里云盘": "aliyundrive",
+        "豆包": "doubao",
+        "QQ": "qq",
+        "腾讯QQ": "qq",
+        "WPS Office": "wpsoffice",
+        "WPS": "wpsoffice",
+        "QQ音乐": "qqmusic",
+        "网易云音乐": "netease-cloud-music",
+        "腾讯会议": "tencent-meeting",
+        "百度网盘": "baidunetdisk",
+        "Chrome": "google-chrome",
+        "Google Chrome": "google-chrome",
+        "Firefox": "firefox",
+        "Visual Studio Code": "visual-studio-code",
+        "Docker": "docker",
+        "zoom.us": "zoom"
+    ]
+
+    static func guessTokens(for app: InstalledApp) -> [String] {
+        let base = app.path.deletingPathExtension().lastPathComponent
+        var guesses: [String] = []
+        if let t = knownTokens[base] { guesses.append(t) }
+        if let t = knownTokens[app.name] { guesses.append(t) }
+
+        let normalized = base
+            .lowercased()
+            .replacingOccurrences(of: " ", with: "-")
+            .filter { ($0.isASCII && $0.isLetter) || $0.isNumber || $0 == "-" || $0 == "." || $0 == "+" }
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        if !normalized.isEmpty { guesses.append(normalized) }
+
+        if let last = app.bundleId.split(separator: ".").last {
+            let s = String(last).lowercased()
+            if !s.isEmpty { guesses.append(s) }
+        }
+        var seen = Set<String>()
+        return guesses.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    static func matches(cask: CaskInfo, app: InstalledApp) -> Bool {
+        // 1. 文件名 / 显示名一致
+        let base = app.path.deletingPathExtension().lastPathComponent.lowercased()
+        let display = app.name.lowercased()
+        for raw in cask.appNames {
+            let n = raw.lowercased()
+            let bare = n.hasSuffix(".app") ? String(n.dropLast(4)) : n
+            if bare == base || bare == display { return true }
+        }
+        // 2. pkg 型 cask 用包标识核对
+        if !app.bundleId.isEmpty, cask.quitBundleIds.contains(app.bundleId) {
+            return true
+        }
+        return false
+    }
+
+    /// 用 brew 覆盖安装指定 cask
+    static func install(token: String, onLine: @escaping (String) -> Void) async -> (ok: Bool, output: String) {
+        guard isAvailable else { return (false, "未找到 Homebrew") }
+        let env = [
+            "HOMEBREW_NO_AUTO_UPDATE": "1",
+            "HOMEBREW_NO_INSTALL_CLEANUP": "1",
+            "HOMEBREW_NO_ENV_HINTS": "1",
+            "NONINTERACTIVE": "1"
+        ]
+        let r = await Shell.run(brewPath, ["install", "--cask", "--force", "--quiet", token], env: env, onLine: onLine)
+        return (r.code == 0, r.output)
+    }
+}
+
+// MARK: - Sparkle 应用内更新（appcast）
+
+struct AppcastEntry {
+    var shortVersion: String = ""
+    var build: String = ""
+    var downloadURL: String?
+    /// 该版本的更新说明（appcast 的 description）
+    var notes: String? = nil
+}
+
+final class AppcastParser: NSObject, XMLParserDelegate {
+    private(set) var entries: [AppcastEntry] = []
+    private var current: AppcastEntry?
+    private var text = ""
+    private var inItem = false
+
+    func parse(_ data: Data) -> [AppcastEntry] {
+        let parser = XMLParser(data: data)
+        parser.delegate = self
+        parser.shouldProcessNamespaces = false
+        parser.parse()
+        return entries
+    }
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String,
+                namespaceURI: String?, qualifiedName qName: String?,
+                attributes attributeDict: [String: String] = [:]) {
+        text = ""
+        let name = elementName.lowercased()
+        if name == "item" {
+            inItem = true
+            current = AppcastEntry()
+        }
+        if inItem, name == "enclosure" {
+            for (key, value) in attributeDict {
+                let k = key.lowercased()
+                if k.hasSuffix("shortversionstring") {
+                    current?.shortVersion = value
+                } else if k.hasSuffix("version") && !k.contains("minimum") && !k.contains("os") {
+                    current?.build = value
+                } else if k == "url" {
+                    current?.downloadURL = value
+                }
+            }
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        text += string
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String,
+                namespaceURI: String?, qualifiedName qName: String?) {
+        let name = elementName.lowercased()
+        if inItem {
+            if name.hasSuffix("shortversionstring") {
+                current?.shortVersion = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if name == "sparkle:version" || name == "version" {
+                if (current?.build ?? "").isEmpty {
+                    current?.build = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            } else if name == "description", (current?.notes ?? "").isEmpty {
+                let t = plainText(fromHTML: text).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty { current?.notes = t }
+            } else if name == "title" {
+                let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if (current?.shortVersion ?? "").isEmpty, !t.isEmpty {
+                    current?.shortVersion = t.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+                }
+            }
+        }
+        if name == "item" {
+            if let c = current, !c.shortVersion.isEmpty {
+                entries.append(c)
+            }
+            current = nil
+            inItem = false
+        }
+    }
+}
+
+enum SparkleChecker {
+    static func latest(from feedURL: String) async -> AppcastEntry? {
+        // GitHub raw 在国内可能偶发失败，重试一次
+        for attempt in 0..<2 {
+            guard let url = URL(string: feedURL) else { return nil }
+            if let data = try? await HTTP.data(from: url, timeout: 25) {
+                let entries = AppcastParser().parse(data)
+                guard !entries.isEmpty else { return nil }
+                return entries.max { a, b in
+                    compareVersions(local: a.shortVersion, remote: b.shortVersion) == .older
+                }
+            }
+            if attempt == 0 {
+                try? await Task.sleep(nanoseconds: 600_000_000)
+            }
+        }
+        return nil
+    }
+}
+
+/// 把 appcast 里的 HTML 更新说明转成纯文本
+func plainText(fromHTML html: String) -> String {
+    var s = html
+    s = s.replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: .regularExpression)
+    s = s.replacingOccurrences(of: "</(p|li|div|h[1-6])>", with: "\n", options: .regularExpression)
+    s = s.replacingOccurrences(of: "<li>", with: "• ", options: .regularExpression)
+    s = s.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+    let entities = ["&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&nbsp;": " "]
+    for (k, v) in entities { s = s.replacingOccurrences(of: k, with: v) }
+    // 去掉 Markdown 记号，Sparkle appcast 的 description 常混入 **加粗** 与 `反引号`
+    s = s.replacingOccurrences(of: "\\*\\*|__|`", with: "", options: .regularExpression)
+    s = s.replacingOccurrences(of: "(?m)^\\s*#{1,6}\\s*", with: "", options: .regularExpression)
+    s = s.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
+    return s
+}
