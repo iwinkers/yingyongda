@@ -10,6 +10,13 @@ final class StatusItemController: NSObject {
     private var popover: NSPopover?
     private var cancellables = Set<AnyCancellable>()
     private var selfChecking = false
+    private var autoTimer: Timer?
+
+    /// 应用搭自身是否自动更新（右键菜单可勾选，持久化在 UserDefaults）
+    private var autoUpdateSelf: Bool {
+        get { UserDefaults.standard.bool(forKey: "autoUpdateSelf") }
+        set { UserDefaults.standard.set(newValue, forKey: "autoUpdateSelf") }
+    }
 
     var appVersion: String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
@@ -41,6 +48,39 @@ final class StatusItemController: NSObject {
             .store(in: &cancellables)
 
         updateTitle()
+        scheduleSelfUpdateTimer()
+    }
+
+    // MARK: - 自动更新调度
+
+    /// 每 6 小时静默检查一次；勾选自动更新时启动 30 秒后先跑一轮，发现新版直接替换重启
+    private func scheduleSelfUpdateTimer() {
+        let timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.runAutoSelfUpdate() }
+        }
+        timer.tolerance = 600
+        autoTimer = timer
+        if autoUpdateSelf {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+                self?.runAutoSelfUpdate()
+            }
+        }
+    }
+
+    private func runAutoSelfUpdate() {
+        guard autoUpdateSelf, !selfChecking else { return }
+        selfChecking = true
+        Task { @MainActor in
+            let result = await SelfUpdate.check()
+            selfChecking = false
+            guard case .newer = result else { return }
+            if case .newer(_, let hasPackage) = result, hasPackage {
+                engine.appendLog("应用搭发现新版本，自动更新")
+                performSelfUpdate()
+            } else {
+                engine.appendLog("应用搭有新版本，但发布未附 zip 安装包")
+            }
+        }
     }
 
     // MARK: - 图标标题
@@ -123,9 +163,9 @@ final class StatusItemController: NSObject {
         menu.addItem(selfCheckItem)
 
         let selfUpdateItem = NSMenuItem(title: "自动更新应用搭",
-                                        action: #selector(autoUpdateSelf), keyEquivalent: "")
+                                        action: #selector(toggleAutoUpdateSelf), keyEquivalent: "")
         selfUpdateItem.target = self
-        selfUpdateItem.isEnabled = !selfChecking
+        selfUpdateItem.state = autoUpdateSelf ? .on : .off
         selfUpdateItem.image = NSImage(systemSymbolName: "arrow.down.app", accessibilityDescription: nil)
         menu.addItem(selfUpdateItem)
 
@@ -182,9 +222,14 @@ final class StatusItemController: NSObject {
             selfChecking = false
             switch result {
             case .newer(let version, let hasPackage) where hasPackage:
+                if autoUpdateSelf {
+                    engine.appendLog("应用搭 \(version) 可用，按「自动更新」设置直接更新")
+                    performSelfUpdate()
+                    return
+                }
                 let alert = NSAlert()
                 alert.messageText = "应用搭 \(version) 可用"
-                alert.informativeText = "当前版本 \(appVersion)。是否立即自动更新？更新完成后应用搭会自动重启。"
+                alert.informativeText = "当前版本 \(appVersion)。是否立即更新？更新完成后应用搭会自动重启。"
                 alert.addButton(withTitle: "立即更新")
                 alert.addButton(withTitle: "稍后")
                 present(alert) { response in
@@ -215,35 +260,11 @@ final class StatusItemController: NSObject {
         }
     }
 
-    @objc private func autoUpdateSelf() {
-        guard !selfChecking else { return }
-        selfChecking = true
-        Task { @MainActor in
-            let result = await SelfUpdate.check()
-            selfChecking = false
-            switch result {
-            case .newer(_, let hasPackage) where hasPackage:
-                performSelfUpdate()
-            case .newer(let version, _):
-                let alert = NSAlert()
-                alert.messageText = "应用搭 \(version) 可用"
-                alert.informativeText = "该版本未提供 zip 安装包，请在发布页手动下载。"
-                alert.addButton(withTitle: "打开发布页")
-                alert.addButton(withTitle: "好")
-                present(alert) { response in
-                    if response == .alertFirstButtonReturn,
-                       let page = SelfUpdate.pendingRelease?.pageURL,
-                       let url = URL(string: page) {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
-            default:
-                let alert = NSAlert()
-                alert.messageText = "自动更新应用搭"
-                alert.informativeText = result.message
-                alert.addButton(withTitle: "好")
-                present(alert)
-            }
+    @objc private func toggleAutoUpdateSelf() {
+        autoUpdateSelf.toggle()
+        engine.appendLog("应用搭自动更新：\(autoUpdateSelf ? "已开启" : "已关闭")")
+        if autoUpdateSelf {
+            runAutoSelfUpdate()
         }
     }
 
