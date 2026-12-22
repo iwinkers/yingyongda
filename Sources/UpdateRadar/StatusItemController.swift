@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import Combine
 
-/// 菜单栏图标：左键弹面板，右键弹菜单（应用搭自身的检查更新 / 自动更新）
+/// 菜单栏图标：左键弹面板，右键弹菜单（应用搭自身的检查更新 / 自动更新 / App Store 检测开关）
 @MainActor
 final class StatusItemController: NSObject {
     private let engine: UpdateEngine
@@ -167,6 +167,14 @@ final class StatusItemController: NSObject {
         versionItem.image = NSImage(systemSymbolName: "app.badge", accessibilityDescription: nil)
         menu.addItem(versionItem)
 
+        // App Store 分发的应用是否参与检测（勾选=检测）
+        let storeItem = NSMenuItem(title: "检测 App Store 更新",
+                                   action: #selector(toggleSkipAppStore), keyEquivalent: "")
+        storeItem.target = self
+        storeItem.state = engine.skipAppStore ? .off : .on
+        storeItem.image = NSImage(systemSymbolName: "bag", accessibilityDescription: nil)
+        menu.addItem(storeItem)
+
         menu.addItem(.separator())
 
         let openItem = NSMenuItem(title: "打开主窗口", action: #selector(openMain), keyEquivalent: "o")
@@ -238,6 +246,14 @@ final class StatusItemController: NSObject {
         engine.appendLog("应用搭自动更新：\(autoUpdateSelf ? "已开启" : "已关闭")")
         if autoUpdateSelf {
             runAutoSelfUpdate()
+        }
+    }
+
+    @objc private func toggleSkipAppStore() {
+        engine.skipAppStore.toggle()
+        engine.appendLog("检测 App Store 更新：\(engine.skipAppStore ? "已关闭" : "已开启")")
+        if !engine.skipAppStore {
+            Task { await engine.checkAll() }
         }
     }
 
