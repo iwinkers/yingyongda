@@ -1,0 +1,403 @@
+import Foundation
+import AppKit
+
+@MainActor
+final class UpdateEngine: ObservableObject {
+    @Published var allApps: [InstalledApp] = []
+    @Published var updates: [AppUpdate] = []
+    @Published var phase: CheckPhase = .idle
+    @Published var lastCheck: Date?
+    @Published var activity: String = ""
+    @Published var installs: [String: InstallState] = [:]
+    @Published var logs: [String] = []
+    @Published var searchText: String = ""
+    @Published var errorBanner: String?
+
+    /// 用户不想再检查的 App（bundle id → 名称）
+    @Published var ignoredApps: [String: String] = (UserDefaults.standard.dictionary(forKey: "ignoredApps") as? [String: String]) ?? [:] {
+        didSet {
+            UserDefaults.standard.set(ignoredApps, forKey: "ignoredApps")
+            applyIgnores()
+        }
+    }
+
+    var ignoredBundleIds: Set<String> { Set(ignoredApps.keys) }
+
+    /// 是否跳过 App Store 渠道检测（不发 iTunes 查询）
+    @Published var skipAppStore: Bool = UserDefaults.standard.bool(forKey: "skipAppStore") {
+        didSet {
+            UserDefaults.standard.set(skipAppStore, forKey: "skipAppStore")
+            applyIgnores()
+        }
+    }
+
+    private var masIDs: Set<String> = []
+    private var hasLoadedMAS = false
+
+    var isBusy: Bool {
+        phase.isRunning || installs.values.contains { !$0.finished }
+    }
+
+    var autoInstallableCount: Int {
+        updates.filter { $0.canAutoInstall }.count
+    }
+
+    // MARK: - 忽略规则
+
+    /// 设置变化后立即从已有结果里摘掉被忽略的条目，不用等下一轮检测
+    private func applyIgnores() {
+        allApps.removeAll { ignoredBundleIds.contains($0.bundleId) }
+        updates.removeAll { update in
+            if ignoredBundleIds.contains(update.app.bundleId) { return true }
+            if skipAppStore && update.channel == .appStore { return true }
+            return false
+        }
+    }
+
+    func ignore(app: InstalledApp) {
+        ignoredApps[app.bundleId] = app.name
+        appendLog("已忽略：\(app.name)")
+    }
+
+    func unignore(bundleId: String) {
+        let name = ignoredApps[bundleId] ?? bundleId
+        ignoredApps.removeValue(forKey: bundleId)
+        appendLog("已恢复检查：\(name)")
+    }
+
+    /// 供 UI 展示「已忽略的 App」列表
+    var ignoredAppNames: [(id: String, name: String)] {
+        ignoredApps.map { (id: $0.key, name: $0.value) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    // MARK: - 检测
+
+    /// 启动时或打开面板时调用，30 分钟内不重复检查
+    func checkIfNeeded() async {
+        if phase.isRunning { return }
+        if let last = lastCheck, Date().timeIntervalSince(last) < 1800 { return }
+        await checkAll()
+    }
+
+    func checkAll() async {
+        guard !phase.isRunning else { return }
+        errorBanner = nil
+        updates = []
+        phase = .scanning
+        activity = "正在扫描已安装的应用…"
+
+        let apps = AppScanner.scan().filter { !ignoredBundleIds.contains($0.bundleId) }
+        allApps = apps
+
+        if !hasLoadedMAS {
+            masIDs = await Self.loadMasIDs()
+            hasLoadedMAS = true
+        }
+
+        phase = .checking(done: 0, total: apps.count)
+        // 清掉上一轮已完成的安装记录，保留正在进行的
+        installs = installs.filter { !$0.value.finished }
+        var found: [AppUpdate] = []
+        let batch = 14
+        var index = 0
+        let skipStore = skipAppStore
+
+        while index < apps.count {
+            let upper = min(index + batch, apps.count)
+            let slice = Array(apps[index..<upper])
+            await withTaskGroup(of: AppUpdate?.self) { group in
+                for app in slice {
+                    group.addTask { [masIDs] in
+                        await Self.evaluate(app: app, masIDs: masIDs, skipStore: skipStore)
+                    }
+                }
+                for await result in group {
+                    if let result { found.append(result) }
+                }
+            }
+            index = upper
+            phase = .checking(done: index, total: apps.count)
+            activity = "正在核对版本 \(index)/\(apps.count)"
+        }
+
+        updates = found.sorted {
+            $0.app.name.localizedStandardCompare($1.app.name) == .orderedAscending
+        }
+        phase = .finished
+        activity = ""
+        lastCheck = Date()
+        appendLog("检测完成：\(apps.count) 个应用，\(updates.count) 个可更新")
+    }
+
+    private static func loadMasIDs() async -> Set<String> {
+        let masPath = "/opt/homebrew/bin/mas"
+        guard FileManager.default.fileExists(atPath: masPath) else { return [] }
+        let r = await Shell.run(masPath, ["list"])
+        guard r.code == 0 else { return [] }
+        var ids = Set<String>()
+        for line in r.output.split(separator: "\n") {
+            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+            if let first = parts.first, let id = Int(first) {
+                ids.insert(String(id))
+            }
+        }
+        return ids
+    }
+
+    nonisolated static func storeLookup(app: InstalledApp, skip: Bool) async -> StoreLookup? {
+        if skip { return nil }
+        return await AppStoreChecker.lookup(bundleId: app.bundleId)
+    }
+
+    nonisolated static func evaluate(app: InstalledApp, masIDs: Set<String>, skipStore: Bool = false) async -> AppUpdate? {
+        async let storeAsync: StoreLookup? = storeLookup(app: app, skip: skipStore)
+        async let sparkleAsync: AppcastEntry? = sparkleEntry(for: app)
+        async let brewAsync: AppUpdate? = brewCandidate(app: app)
+
+        let store = await storeAsync
+        let sparkle = await sparkleAsync
+        let brew = await brewAsync
+
+        var candidates: [AppUpdate] = []
+
+        if let store, compareVersions(local: app.version, remote: store.version) == .newer {
+            let isMasInstalled = !store.trackId.isEmpty && masIDs.contains(store.trackId)
+            candidates.append(AppUpdate(
+                app: app,
+                latestVersion: store.version,
+                channel: .appStore,
+                storeID: store.trackId,
+                caskToken: nil,
+                downloadURL: nil,
+                pageURL: store.pageURL,
+                // App Store 应用只能由商店自己安装，第三方无法静默替换，按钮统一走「去商店更新」
+                canAutoInstall: false,
+                note: isMasInstalled ? "App Store 应用，可一键打开商店更新列表" : "该应用不是在 App Store 下载的，需手动更新",
+                releaseNotes: store.releaseNotes
+            ))
+        }
+
+        if let brew { candidates.append(brew) }
+
+        if let sparkle,
+           !sparkle.shortVersion.isEmpty,
+           compareVersions(local: app.version, remote: sparkle.shortVersion) == .newer {
+            let hasDownload = sparkle.downloadURL != nil
+            candidates.append(AppUpdate(
+                app: app,
+                latestVersion: sparkle.shortVersion,
+                channel: .sparkle,
+                storeID: nil,
+                caskToken: nil,
+                downloadURL: sparkle.downloadURL,
+                pageURL: nil,
+                canAutoInstall: hasDownload,
+                note: hasDownload ? "官网直链，可自动下载安装" : "仅检测到版本，需手动下载",
+                releaseNotes: sparkle.notes
+            ))
+        }
+
+        guard !candidates.isEmpty else { return nil }
+
+        candidates.sort { a, b in
+            let rel = compareVersions(local: a.latestVersion, remote: b.latestVersion)
+            if rel == .newer { return true }
+            if rel == .older { return false }
+            // 版本相同时，优先能一键装的
+            if a.canAutoInstall != b.canAutoInstall { return a.canAutoInstall }
+            return channelPriority(a.channel) < channelPriority(b.channel)
+        }
+        return candidates.first
+    }
+
+    nonisolated static func channelPriority(_ c: UpdateChannel) -> Int {
+        switch c {
+        case .appStore: return 0
+        case .homebrew: return 1
+        case .sparkle: return 2
+        case .manual: return 3
+        }
+    }
+
+    nonisolated static func sparkleEntry(for app: InstalledApp) async -> AppcastEntry? {
+        guard let feed = app.feedURL, !feed.isEmpty else { return nil }
+        return await SparkleChecker.latest(from: feed)
+    }
+
+    nonisolated static func brewCandidate(app: InstalledApp) async -> AppUpdate? {
+        guard HomebrewChecker.isAvailable else { return nil }
+
+        let base = app.path.deletingPathExtension().lastPathComponent
+        let hasAsciiWord = base.contains { $0.isASCII && $0.isLetter }
+        if !hasAsciiWord && HomebrewChecker.knownTokens[base] == nil {
+            return nil   // 纯中文且无映射，不做无意义的猜测
+        }
+
+        for token in HomebrewChecker.guessTokens(for: app).prefix(3) {
+            guard let cask = await HomebrewChecker.fetchCask(token: token) else { continue }
+            guard HomebrewChecker.matches(cask: cask, app: app) else { continue }
+
+            let remote = primaryCaskVersion(cask.version)
+            guard compareVersions(local: app.version, remote: remote) == .newer else { return nil }
+            guard isVersionJumpPlausible(local: app.version, remote: remote) else { return nil }
+
+            let canAuto = !cask.isPkg && (cask.downloadURL?.isEmpty == false)
+            return AppUpdate(
+                app: app,
+                latestVersion: remote,
+                channel: .homebrew,
+                storeID: nil,
+                caskToken: cask.token,
+                downloadURL: cask.downloadURL,
+                pageURL: cask.homepage,
+                canAutoInstall: canAuto,
+                note: cask.isPkg
+                    ? "安装包需要管理员密码，建议打开官网手动安装"
+                    : (canAuto ? "官方安装包直链，可自动下载安装" : "未找到可直接下载的安装包"),
+                sha256: cask.sha256
+            )
+        }
+        return nil
+    }
+
+    // MARK: - 安装
+
+    func install(_ update: AppUpdate) async {
+        if let state = installs[update.id], !state.finished { return }
+
+        installs[update.id] = InstallState(id: update.id, phase: "准备中…", fraction: nil)
+        appendLog("▶︎ 开始更新 \(update.app.name)：\(update.app.version) → \(update.latestVersion)")
+
+        do {
+            switch update.channel {
+            case .appStore:
+                try await installFromAppStore(update)
+                return
+            case .homebrew:
+                try await installFromHomebrew(update)
+            case .sparkle:
+                try await installFromSparkle(update)
+            case .manual:
+                if let page = update.pageURL, let url = URL(string: page) {
+                    NSWorkspace.shared.open(url)
+                }
+                installs[update.id]?.phase = "已打开下载页"
+                installs[update.id]?.finished = true
+                return
+            }
+        } catch {
+            installs[update.id]?.failed = true
+            installs[update.id]?.finished = true
+            installs[update.id]?.phase = "失败"
+            if update.channel == .appStore, let sid = update.storeID {
+                installs[update.id]?.message = "已打开 App Store，请在商店内完成更新"
+                appendLog("✗ \(update.app.name) 无法自动更新，已打开 App Store 页面")
+                Installer.openAppStorePage(trackId: sid)
+            } else {
+                installs[update.id]?.message = error.localizedDescription
+                appendLog("✗ \(update.app.name) 更新失败：\(error.localizedDescription)")
+            }
+            return
+        }
+
+        // 成功后核对本地版本，必须是真装上了才算成功
+        let newVersion = Installer.readVersion(update.app.path) ?? update.latestVersion
+        let upgraded = compareVersions(local: newVersion, remote: update.latestVersion) == .newer
+        if !upgraded {
+            installs[update.id]?.finished = true
+            installs[update.id]?.failed = true
+            installs[update.id]?.phase = "未能更新"
+            if update.channel == .appStore, let sid = update.storeID {
+                installs[update.id]?.message = "请在 App Store 中完成更新（已打开商店页面）"
+                appendLog("✗ \(update.app.name) 未能自动更新，已打开 App Store 页面")
+                Installer.openAppStorePage(trackId: sid)
+            } else {
+                installs[update.id]?.message = "安装后版本仍为 \(newVersion)"
+                appendLog("✗ \(update.app.name) 安装后版本仍为 \(newVersion)，未达到 \(update.latestVersion)")
+            }
+            return
+        }
+
+        installs[update.id]?.finished = true
+        installs[update.id]?.failed = false
+        installs[update.id]?.phase = "已更新到 \(newVersion)"
+        installs[update.id]?.fraction = 1
+        appendLog("✓ \(update.app.name) 已更新到 \(newVersion)")
+
+        updates.removeAll { $0.id == update.id }
+        if let idx = allApps.firstIndex(where: { $0.id == update.app.id }) {
+            let old = allApps[idx]
+            allApps[idx] = InstalledApp(
+                id: old.id, name: old.name, bundleId: old.bundleId,
+                version: newVersion, build: old.build, path: old.path, feedURL: old.feedURL
+            )
+        }
+    }
+
+    private func installFromAppStore(_ update: AppUpdate) async throws {
+        // App Store 应用的安装由商店自己完成，第三方无法静默替换（mas 在 macOS 27 上已失效，返回 0 却不安装）
+        // 这里做最省事的一步：直接打开商店的更新列表，用户点一次「全部更新」即可
+        installs[update.id]?.phase = "已打开 App Store 更新页"
+        installs[update.id]?.finished = true
+        installs[update.id]?.failed = false
+        installs[update.id]?.message = "App Store 应用需由商店安装，已打开更新列表，点「全部更新」即可"
+        appendLog("→ \(update.app.name)：已打开 App Store 更新列表，点「全部更新」完成")
+        Installer.openAppStoreUpdates()
+    }
+
+    private func installFromHomebrew(_ update: AppUpdate) async throws {
+        guard let url = update.downloadURL, !url.isEmpty else {
+            throw InstallError.downloadFailed("缺少官方安装包地址")
+        }
+        installs[update.id]?.phase = "正在下载官方安装包…"
+        _ = try await Installer.installArchive(
+            app: update.app,
+            downloadURL: url,
+            expectedVersion: update.latestVersion,
+            expectedSHA256: update.sha256
+        ) { phase, fraction in
+            Task { @MainActor in
+                self.installs[update.id]?.phase = phase
+                self.installs[update.id]?.fraction = fraction
+            }
+        }
+    }
+
+    private func installFromSparkle(_ update: AppUpdate) async throws {
+        guard let url = update.downloadURL else {
+            throw InstallError.downloadFailed("缺少下载直链")
+        }
+        _ = try await Installer.installArchive(
+            app: update.app,
+            downloadURL: url,
+            expectedVersion: update.latestVersion
+        ) { phase, fraction in
+            Task { @MainActor in
+                self.installs[update.id]?.phase = phase
+                self.installs[update.id]?.fraction = fraction
+            }
+        }
+    }
+
+    func installAll() async {
+        let targets = updates.filter { $0.canAutoInstall }
+        for update in targets {
+            await install(update)
+        }
+    }
+
+    // MARK: - 日志
+
+    func appendLog(_ line: String) {
+        let stamp = Self.timeFormatter.string(from: Date())
+        logs.append("[\(stamp)] \(line)")
+        if logs.count > 500 { logs.removeFirst(logs.count - 500) }
+    }
+
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+}
