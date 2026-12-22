@@ -1,0 +1,51 @@
+#!/bin/bash
+# 编译并打包 应用搭.app
+set -euo pipefail
+cd "$(dirname "$0")"
+
+CONFIG="${1:-release}"
+APP="应用搭.app"
+
+echo "▸ 编译 ($CONFIG)…"
+swift build -c "$CONFIG" --product UpdateRadar
+
+BIN_PATH="$(swift build -c "$CONFIG" --product UpdateRadar --show-bin-path)/UpdateRadar"
+if [ ! -f "$BIN_PATH" ]; then
+  echo "✗ 未找到编译产物：$BIN_PATH"
+  exit 1
+fi
+
+echo "▸ 组装 App 包…"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN_PATH" "$APP/Contents/MacOS/UpdateRadar"
+cp Resources/Info.plist "$APP/Contents/Info.plist"
+
+# 深浅色双外观图标：从 Resources/AppIcon.icon 重新编译（需要 Xcode 的 actool），失败则用已生成的 Assets.car
+ACTOOL="/Applications/Xcode.app/Contents/Developer/usr/bin/actool"
+if [ -x "$ACTOOL" ] && [ -d Resources/AppIcon.icon ]; then
+  echo "▸ 编译图标资源（浅色 / 深色两套）…"
+  rm -rf "$(pwd)/build/caricon" && mkdir -p "$(pwd)/build/caricon"
+  if "$ACTOOL" --output-format human-readable-text --app-icon AppIcon \
+      --output-partial-info-plist "$(pwd)/build/caricon/partial.plist" \
+      --compile "$(pwd)/build/caricon" "$(pwd)/Resources/AppIcon.icon" \
+      --platform macosx --minimum-deployment-target 14.0 >/dev/null 2>&1 \
+     && [ -f "$(pwd)/build/caricon/Assets.car" ]; then
+    cp "$(pwd)/build/caricon/Assets.car" "$APP/Contents/Resources/Assets.car"
+    cp "$(pwd)/build/caricon/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+  else
+    echo "  ! actool 编译失败，改用 Resources 里预生成的图标资源"
+  fi
+fi
+if [ ! -f "$APP/Contents/Resources/Assets.car" ] && [ -f Resources/Assets.car ]; then
+  cp Resources/Assets.car "$APP/Contents/Resources/Assets.car"
+fi
+if [ ! -f "$APP/Contents/Resources/AppIcon.icns" ] && [ -f Resources/AppIcon.icns ]; then
+  cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+fi
+printf 'APPL????' > "$APP/Contents/PkgInfo"
+
+echo "▸ 签名（ad-hoc）…"
+codesign --force --deep --sign - "$APP" 2>&1 | sed 's/^/  /'
+
+echo "✓ 打包完成：$(pwd)/$APP"
