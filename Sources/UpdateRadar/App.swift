@@ -40,7 +40,7 @@ struct UpdateRadarApp: App {
     }
 
     var body: some Scene {
-        Settings { EmptyView() }
+        Settings { SettingsView(engine: engine) }
         .commands {
             CommandGroup(after: .toolbar) {
                 Toggle("检查 App Store 更新", isOn: Binding(

@@ -200,6 +200,10 @@ final class StatusItemController: NSObject {
         logItem.target = self
         menu.addItem(logItem)
 
+        let settingsItem = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: "退出应用搭", action: #selector(quit), keyEquivalent: "q")
@@ -315,6 +319,15 @@ final class StatusItemController: NSObject {
         popover?.performClose(nil)
         MainWindowController.shared.show(engine: engine)
         NotificationCenter.default.post(name: .radarShowLogs, object: nil)
+    }
+
+    @objc private func openSettings() {
+        popover?.performClose(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        // SwiftUI 的 Settings 场景在不同系统版本上对应不同 selector
+        if !NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) {
+            NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+        }
     }
 
     @objc private func quit() {
