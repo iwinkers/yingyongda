@@ -1,12 +1,25 @@
 import SwiftUI
 import AppKit
 
+/// 纯 AppKit 入口：不声明任何 SwiftUI 设置场景，应用内不再有设置面板
 @main
-struct UpdateRadarApp: App {
-    @StateObject private var engine: UpdateEngine
-    private let statusController: StatusItemController
+enum AppMain {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+}
 
-    init() {
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var engine: UpdateEngine?
+    private var statusController: StatusItemController?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
         let args = ProcessInfo.processInfo.arguments
         if let idx = args.firstIndex(of: "--install"), idx + 1 < args.count {
             Headless.installTest(args[idx + 1])
@@ -17,17 +30,21 @@ struct UpdateRadarApp: App {
         if args.contains("--self-check") {
             Headless.selfCheck()
         }
+
+        installAppMenu()
+
         let created = UpdateEngine()
-        _engine = StateObject(wrappedValue: created)
+        engine = created
         statusController = StatusItemController(engine: created)
+
         // 启动即做一次检测，30 分钟内不重复
         Task { @MainActor in
             await created.checkIfNeeded()
         }
+
         // 首次启动主动露出主窗口，之后安静待在菜单栏；--show-window 可强制露出
         let defaults = UserDefaults.standard
-        let forceShow = CommandLine.arguments.contains("--show-window")
-        if forceShow {
+        if args.contains("--show-window") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                 MainWindowController.shared.show(engine: created)
             }
@@ -39,35 +56,34 @@ struct UpdateRadarApp: App {
         }
     }
 
-    var body: some Scene {
-        Settings { SettingsView(engine: engine) }
-        .commands {
-            CommandGroup(after: .toolbar) {
-                Toggle("检查 App Store 更新", isOn: Binding(
-                    get: { !engine.skipAppStore },
-                    set: { engine.skipAppStore = !$0 }
-                ))
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
 
-                Menu("已忽略的应用") {
-                    if engine.ignoredAppNames.isEmpty {
-                        Text("暂无")
-                    } else {
-                        ForEach(engine.ignoredAppNames, id: \.id) { item in
-                            Button("恢复检查：\(item.name)") {
-                                engine.unignore(bundleId: item.id)
-                            }
-                        }
-                    }
-                }
+    /// 只保留必需的应用菜单（无「设置…」），窗口菜单提供关闭
+    private func installAppMenu() {
+        let mainMenu = NSMenu()
 
-                Divider()
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "关于应用搭",
+                        action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+                        keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "隐藏应用搭", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "退出应用搭", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
 
-                Button("更新日志…") {
-                    NotificationCenter.default.post(name: .radarShowLogs, object: nil)
-                }
-                .keyboardShortcut("l", modifiers: [.command, .shift])
-            }
-        }
+        let windowMenuItem = NSMenuItem()
+        mainMenu.addItem(windowMenuItem)
+        let windowMenu = NSMenu(title: "窗口")
+        windowMenu.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenuItem.submenu = windowMenu
+        NSApp.windowsMenu = windowMenu
+
+        NSApp.mainMenu = mainMenu
     }
 }
 
