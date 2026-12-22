@@ -30,6 +30,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if args.contains("--self-check") {
             Headless.selfCheck()
         }
+        if let idx = args.firstIndex(of: "--render-panel"), idx + 1 < args.count {
+            let out = args[idx + 1]
+            Task { @MainActor in await PanelPreview.render(to: out) }
+            return
+        }
 
         installAppMenu()
 
