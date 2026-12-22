@@ -1,0 +1,6 @@
+.build/
+build/
+*.app/
+.DS_Store
+Resources/Assets.car
+Resources/AppIcon.icns
