@@ -14,6 +14,9 @@ struct UpdateRadarApp: App {
         if args.contains("--headless-check") {
             Headless.run()
         }
+        if args.contains("--self-check") {
+            Headless.selfCheck()
+        }
         let created = UpdateEngine()
         _engine = StateObject(wrappedValue: created)
         statusController = StatusItemController(engine: created)

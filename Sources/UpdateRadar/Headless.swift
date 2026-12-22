@@ -3,6 +3,33 @@ import Foundation
 /// 命令行自检：`应用搭.app/Contents/MacOS/UpdateRadar --headless-check`
 /// 用于验证检测结果，不启动界面
 enum Headless {
+    /// 自更新自检：`--self-check`，只查 GitHub 上应用搭自己的最新版本
+    static func selfCheck() -> Never {
+        let sema = DispatchSemaphore(value: 0)
+        Task {
+            print("当前版本：\(SelfUpdate.currentVersion)")
+            print("仓库：\(SelfUpdate.repo)")
+            let result = await SelfUpdate.check()
+            switch result {
+            case .newer(let v, let hasPackage):
+                print("结果：有新版本 \(v)，zip=\(hasPackage ? "有" : "无")")
+                if let info = SelfUpdate.pendingRelease {
+                    print("发布页：\(info.pageURL)")
+                    print("安装包：\(info.zipURL ?? "无")")
+                }
+            case .upToDate(let v):
+                print("结果：已是最新（\(v)）")
+            case .noRelease:
+                print("结果：仓库尚无 Release 发布")
+            case .failed(let m):
+                print("结果：检查失败 — \(m)")
+            }
+            sema.signal()
+        }
+        sema.wait()
+        exit(0)
+    }
+
     static func run() -> Never {
         let sema = DispatchSemaphore(value: 0)
         Task {
