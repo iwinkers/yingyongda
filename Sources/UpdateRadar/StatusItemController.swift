@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import Combine
 
-/// 菜单栏图标：左键弹面板，右键弹菜单（应用搭自身的检查更新 / 自动更新，以及全部应用扫描）
+/// 菜单栏图标：左键弹面板，右键弹菜单（应用搭自身的检查更新 / 自动更新）
 @MainActor
 final class StatusItemController: NSObject {
     private let engine: UpdateEngine
@@ -146,7 +146,22 @@ final class StatusItemController: NSObject {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        // 首行直接显示当前版本，不做开关
+        // 应用搭自身的更新
+        let selfCheckItem = NSMenuItem(title: selfChecking ? "正在检查更新…" : "检查更新",
+                                       action: #selector(checkSelf), keyEquivalent: "")
+        selfCheckItem.target = self
+        selfCheckItem.isEnabled = !selfChecking
+        selfCheckItem.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
+        menu.addItem(selfCheckItem)
+
+        let selfUpdateItem = NSMenuItem(title: "自动更新",
+                                        action: #selector(toggleAutoUpdateSelf), keyEquivalent: "")
+        selfUpdateItem.target = self
+        selfUpdateItem.state = autoUpdateSelf ? .on : .off
+        selfUpdateItem.image = NSImage(systemSymbolName: "arrow.down.app", accessibilityDescription: nil)
+        menu.addItem(selfUpdateItem)
+
+        // 版本号直接显示在「自动更新」下方
         let versionItem = NSMenuItem(title: "应用搭 \(appVersion)", action: nil, keyEquivalent: "")
         versionItem.isEnabled = false
         versionItem.image = NSImage(systemSymbolName: "app.badge", accessibilityDescription: nil)
@@ -154,55 +169,9 @@ final class StatusItemController: NSObject {
 
         menu.addItem(.separator())
 
-        // 以下两项针对应用搭自身
-        let selfCheckItem = NSMenuItem(title: selfChecking ? "正在检查应用搭更新…" : "检查应用搭更新",
-                                       action: #selector(checkSelf), keyEquivalent: "")
-        selfCheckItem.target = self
-        selfCheckItem.isEnabled = !selfChecking
-        selfCheckItem.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
-        menu.addItem(selfCheckItem)
-
-        let selfUpdateItem = NSMenuItem(title: "自动更新应用搭",
-                                        action: #selector(toggleAutoUpdateSelf), keyEquivalent: "")
-        selfUpdateItem.target = self
-        selfUpdateItem.state = autoUpdateSelf ? .on : .off
-        selfUpdateItem.image = NSImage(systemSymbolName: "arrow.down.app", accessibilityDescription: nil)
-        menu.addItem(selfUpdateItem)
-
-        menu.addItem(.separator())
-
-        // 全部已安装应用的扫描与更新
-        let checking = engine.phase.isRunning
-        let n = engine.autoInstallableCount
-        let busy = engine.installs.values.contains { !$0.finished }
-
-        let scanItem = NSMenuItem(title: checking ? "正在检查已装应用…" : "检查所有应用",
-                                  action: #selector(checkNow), keyEquivalent: "")
-        scanItem.target = self
-        scanItem.isEnabled = !checking
-        scanItem.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
-        menu.addItem(scanItem)
-
-        let autoItem = NSMenuItem(title: n > 0 ? "更新所有应用（\(n) 个可用）" : "更新所有应用（无可用）",
-                                  action: #selector(autoUpdate), keyEquivalent: "")
-        autoItem.target = self
-        autoItem.isEnabled = n > 0 && !busy && !checking
-        autoItem.image = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: nil)
-        menu.addItem(autoItem)
-
-        menu.addItem(.separator())
-
         let openItem = NSMenuItem(title: "打开主窗口", action: #selector(openMain), keyEquivalent: "o")
         openItem.target = self
         menu.addItem(openItem)
-
-        let logItem = NSMenuItem(title: "更新日志…", action: #selector(showLogs), keyEquivalent: "l")
-        logItem.target = self
-        menu.addItem(logItem)
-
-        let settingsItem = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
-        settingsItem.target = self
-        menu.addItem(settingsItem)
 
         menu.addItem(.separator())
 
@@ -256,7 +225,7 @@ final class StatusItemController: NSObject {
                 }
             default:
                 let alert = NSAlert()
-                alert.messageText = "检查应用搭更新"
+                alert.messageText = "检查更新"
                 alert.informativeText = result.message
                 alert.addButton(withTitle: "好")
                 present(alert)
@@ -319,15 +288,6 @@ final class StatusItemController: NSObject {
         popover?.performClose(nil)
         MainWindowController.shared.show(engine: engine)
         NotificationCenter.default.post(name: .radarShowLogs, object: nil)
-    }
-
-    @objc private func openSettings() {
-        popover?.performClose(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        // SwiftUI 的 Settings 场景在不同系统版本上对应不同 selector
-        if !NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) {
-            NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
-        }
     }
 
     @objc private func quit() {
