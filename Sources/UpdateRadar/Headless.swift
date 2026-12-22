@@ -1,0 +1,110 @@
+import Foundation
+
+/// 命令行自检：`应用搭.app/Contents/MacOS/UpdateRadar --headless-check`
+/// 用于验证检测结果，不启动界面
+enum Headless {
+    static func run() -> Never {
+        let sema = DispatchSemaphore(value: 0)
+        Task {
+            let defaults = UserDefaults.standard
+            let skipStore = defaults.bool(forKey: "skipAppStore")
+            let ignored = Set((defaults.dictionary(forKey: "ignoredApps") as? [String: String] ?? [:]).keys)
+            let apps = AppScanner.scan().filter { !ignored.contains($0.bundleId) }
+            let masIDs = await loadMasIDs()
+            var updates: [AppUpdate] = []
+
+            if skipStore { print("（已跳过 App Store 检测）") }
+            if !ignored.isEmpty { print("（已忽略 \(ignored.count) 个应用）") }
+
+            await withTaskGroup(of: AppUpdate?.self) { group in
+                for app in apps {
+                    group.addTask {
+                        await UpdateEngine.evaluate(app: app, masIDs: masIDs, skipStore: skipStore)
+                    }
+                }
+                for await result in group {
+                    if let result { updates.append(result) }
+                }
+            }
+
+            print("扫描应用：\(apps.count) 个")
+            print("可更新：\(updates.count) 个")
+            print(String(repeating: "-", count: 96))
+            for u in updates.sorted(by: { $0.app.name.localizedStandardCompare($1.app.name) == .orderedAscending }) {
+                let auto = u.canAutoInstall ? "自动" : "手动"
+                let token = u.caskToken.map { " token=\($0)" } ?? ""
+                let store = u.storeID.map { " id=\($0)" } ?? ""
+                print("[\(u.channel.rawValue)|\(auto)] \(u.app.name)  \(u.app.version) → \(u.latestVersion)\(store)\(token)")
+            }
+            sema.signal()
+        }
+        sema.wait()
+        exit(0)
+    }
+
+    /// 命令行安装自检：`--install <应用名片段>`，真实执行一次下载安装
+    static func installTest(_ target: String) -> Never {
+        let sema = DispatchSemaphore(value: 0)
+        Task {
+            let apps = AppScanner.scan()
+            var updates: [AppUpdate] = []
+            await withTaskGroup(of: AppUpdate?.self) { group in
+                for app in apps {
+                    group.addTask { await UpdateEngine.evaluate(app: app, masIDs: []) }
+                }
+                for await r in group { if let r { updates.append(r) } }
+            }
+
+            guard let update = updates.first(where: {
+                $0.app.name.localizedCaseInsensitiveContains(target) ||
+                $0.app.path.lastPathComponent.localizedCaseInsensitiveContains(target)
+            }) else {
+                print("✗ 没有匹配到可更新的目标：\(target)")
+                sema.signal(); exit(2)
+            }
+
+            print("目标：\(update.app.name)  \(update.app.version) → \(update.latestVersion)  [\(update.channel.rawValue)]")
+            print("包地址：\(update.downloadURL ?? "无")")
+
+            guard update.canAutoInstall, let url = update.downloadURL else {
+                print("✗ 该目标不支持自动安装")
+                sema.signal(); exit(3)
+            }
+
+            var ok = false
+            do {
+                let v = try await Installer.installArchive(
+                    app: update.app,
+                    downloadURL: url,
+                    expectedVersion: update.latestVersion,
+                    expectedSHA256: update.sha256
+                ) { phase, fraction in
+                    let pct = fraction.map { String(format: "%.0f%%", $0 * 100) } ?? ""
+                    print("  · \(phase) \(pct)")
+                }
+                print("✓ 安装完成，当前版本：\(v)")
+                ok = true
+            } catch {
+                print("✗ 安装失败：\(error.localizedDescription)")
+            }
+            sema.signal()
+            exit(ok ? 0 : 1)
+        }
+        sema.wait()
+        exit(1)
+    }
+
+    private static func loadMasIDs() async -> Set<String> {
+        let masPath = "/opt/homebrew/bin/mas"
+        guard FileManager.default.fileExists(atPath: masPath) else { return [] }
+        let r = await Shell.run(masPath, ["list"])
+        guard r.code == 0 else { return [] }
+        var ids = Set<String>()
+        for line in r.output.split(separator: "\n") {
+            if let first = line.split(separator: " ").first, let id = Int(first) {
+                ids.insert(String(id))
+            }
+        }
+        return ids
+    }
+}
