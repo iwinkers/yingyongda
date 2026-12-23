@@ -11,7 +11,7 @@ enum PanelPreview {
 
         let host = NSHostingView(rootView: MenuBarPanel(engine: engine))
         let fitting = host.fittingSize
-        host.frame = NSRect(x: 0, y: 0, width: 380, height: max(fitting.height, 160))
+        host.frame = NSRect(x: 0, y: 0, width: max(fitting.width, 320), height: max(fitting.height, 160))
         host.layoutSubtreeIfNeeded()
 
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
