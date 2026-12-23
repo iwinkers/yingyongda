@@ -349,6 +349,83 @@ enum Cleanup {
         return report
     }
 
+    // MARK: - 系统垃圾（缓存 / 日志 / 废纸篓 / 开发者缓存…）
+
+    struct JunkCategory: Identifiable {
+        let id: String
+        let name: String
+        let note: String
+        /// 清空废纸篓是永久删除，其余类别统一进废纸篓
+        let permanent: Bool
+        let items: [CleanItem]
+        var size: Int64 { items.reduce(0) { $0 + $1.size } }
+    }
+
+    static func junkCategories() -> [JunkCategory] {
+        let home = fm.homeDirectoryForCurrentUser
+        var out: [JunkCategory] = []
+
+        func add(_ id: String, _ name: String, _ note: String, permanent: Bool = false, _ urls: [URL]) {
+            let existing = urls.filter { fm.fileExists(atPath: $0.path) }
+            guard !existing.isEmpty else { return }
+            var sizes = [Int64](repeating: 0, count: existing.count)
+            DispatchQueue.concurrentPerform(iterations: existing.count) { i in
+                sizes[i] = size(of: existing[i])
+            }
+            var items: [CleanItem] = []
+            for (i, u) in existing.enumerated() where sizes[i] > 0 {
+                items.append(CleanItem(id: u.path, name: u.lastPathComponent, path: u.path, size: sizes[i], detail: name))
+            }
+            guard !items.isEmpty else { return }
+            out.append(JunkCategory(id: id, name: name, note: note, permanent: permanent, items: items))
+        }
+
+        add("caches", "应用缓存", "~/Library/Caches · 删掉后应用会自己重建，首次打开可能稍慢", [
+            home.appendingPathComponent("Library/Caches")
+        ])
+        add("logs", "日志与崩溃报告", "~/Library/Logs · 排查问题留下的历史日志", [
+            home.appendingPathComponent("Library/Logs")
+        ])
+        add("trash", "废纸篓", "~/.Trash · 清空后不可恢复", permanent: true, [
+            home.appendingPathComponent(".Trash")
+        ])
+        add("xcode", "开发者缓存", "Xcode 派生数据、设备支持文件、模拟器缓存与归档", [
+            home.appendingPathComponent("Library/Developer/Xcode/DerivedData"),
+            home.appendingPathComponent("Library/Developer/Xcode/iOS DeviceSupport"),
+            home.appendingPathComponent("Library/Developer/CoreSimulator/Caches"),
+            home.appendingPathComponent("Library/Developer/Xcode/Archives")
+        ])
+        add("iosbackup", "iOS 设备备份", "~/Library/Application Support/MobileSync/Backup · 手机整机备份，删前确认不需要恢复", [
+            home.appendingPathComponent("Library/Application Support/MobileSync/Backup")
+        ])
+        add("mail", "邮件附件缓存", "邮件 App 已下载附件的本地副本", [
+            home.appendingPathComponent("Library/Containers/com.apple.mail/Data/Library/Mail Downloads")
+        ])
+        return out
+    }
+
+    /// 清理系统垃圾：普通项进废纸篓，废纸篓项永久删除
+    static func purge(_ categories: [JunkCategory]) -> (count: Int, freed: Int64) {
+        var count = 0
+        var freed: Int64 = 0
+        for c in categories {
+            for item in c.items {
+                do {
+                    if c.permanent {
+                        try fm.removeItem(at: item.url)
+                    } else {
+                        try fm.trashItem(at: item.url, resultingItemURL: nil)
+                    }
+                    count += 1
+                    freed += item.size
+                } catch {
+                    continue
+                }
+            }
+        }
+        return (count, freed)
+    }
+
     // MARK: - 删除（一律进废纸篓，可恢复）
 
     static func trash(_ items: [CleanItem]) -> (count: Int, freed: Int64) {

@@ -12,6 +12,7 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
     case latest
     case uninstall
     case orphans
+    case junk
     case space
     case installers
     case duplicates
@@ -25,6 +26,7 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
         case .latest: return "已是最新"
         case .uninstall: return "应用程序"
         case .orphans: return "孤立文件"
+        case .junk: return "系统垃圾"
         case .space: return "空间占用"
         case .installers: return "安装器与备份"
         case .duplicates: return "重复项"
@@ -38,6 +40,7 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
         case .latest: return "checkmark.seal"
         case .uninstall: return "square.grid.2x2"
         case .orphans: return "questionmark.folder"
+        case .junk: return "trash"
         case .space: return "internaldrive"
         case .installers: return "shippingbox"
         case .duplicates: return "square.on.square"
@@ -79,7 +82,7 @@ struct MainWindow: View {
         case .updates: return engine.updates.count
         case .latest: return latestCount
         case .uninstall: return engine.allApps.count
-        case .orphans, .space, .installers, .duplicates: return 0
+        case .orphans, .junk, .space, .installers, .duplicates: return 0
         case .startup: return bgItems.count
         }
     }
@@ -295,6 +298,8 @@ struct MainWindow: View {
             } else if current == .duplicates {
                 CleanListPage(hint: "正在比对内容相同的文件，文件多时需要一会儿…",
                               loader: { Cleanup.duplicates() })
+            } else if current == .junk {
+                JunkPage()
             } else if current == .space {
                 SpacePage()
             } else if current == .startup {
@@ -337,6 +342,7 @@ struct MainWindow: View {
                 : "找到 \(uninstallApps.count) 个应用"
         }
         if current == .orphans { return "已卸载应用残留的支持文件、缓存、偏好与容器" }
+        if current == .junk { return "应用缓存、日志、废纸篓与开发者文件，可一键清理" }
         if current == .space { return "磁盘与目录占用概览，可清理大文件" }
         if current == .installers { return "本机残留的安装包与应用旧版本备份" }
         if current == .duplicates { return "内容完全相同的文件，每组只列可删的重复份" }

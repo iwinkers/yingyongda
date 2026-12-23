@@ -264,7 +264,15 @@ extension Headless {
         case "duplicates": items = Cleanup.duplicates()
         default: items = []
         }
-        if kind == "space" {
+        if kind == "junk" {
+            let cats = Cleanup.junkCategories()
+            let total = cats.reduce(Int64(0)) { $0 + $1.size }
+            print("系统垃圾 \(cats.count) 类 共 \(Cleanup.humanSize(total))")
+            for c in cats {
+                print("  \(c.name)  \(Cleanup.humanSize(c.size))\(c.permanent ? "（永久）" : "")")
+                for i in c.items { print("    \(i.path)  \(Cleanup.humanSize(i.size))") }
+            }
+        } else if kind == "space" {
             let r = Cleanup.spaceReport()
             print("磁盘 共 \(Cleanup.humanSize(r.total)) 可用 \(Cleanup.humanSize(r.free))")
             for d in r.dirs { print("  \(d.name)  \(Cleanup.humanSize(d.size))") }
