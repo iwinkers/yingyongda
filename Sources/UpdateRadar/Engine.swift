@@ -278,9 +278,10 @@ final class UpdateEngine: ObservableObject {
         guard !candidates.isEmpty else { return nil }
 
         candidates.sort { a, b in
+            // 版本高的排前面：b 比 a 新（.newer）说明 a 更旧，a 不能排在前面
             let rel = compareVersions(local: a.latestVersion, remote: b.latestVersion)
-            if rel == .newer { return true }
-            if rel == .older { return false }
+            if rel == .newer { return false }
+            if rel == .older { return true }
             // 版本相同时，优先能一键装的
             if a.canAutoInstall != b.canAutoInstall { return a.canAutoInstall }
             return channelPriority(a.channel) < channelPriority(b.channel)

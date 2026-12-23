@@ -27,6 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if args.contains("--headless-check") {
             Headless.run()
         }
+        if args.contains("--headless-feeds") {
+            Headless.feeds()
+        }
         if args.contains("--self-check") {
             Headless.selfCheck()
         }

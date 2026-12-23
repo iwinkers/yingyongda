@@ -369,6 +369,16 @@ enum CurlDownloader {
             let r = await Shell.run("/usr/bin/ditto", ["-x", "-k", archive.path, unpackDir.path])
             guard r.code == 0 else { throw InstallError.unpackFailed(r.output.suffix(300).description) }
             candidateApp = findApp(in: unpackDir)
+        } else if ["xz", "gz", "tgz", "bz2"].contains(ext) {
+            // Sparkle 允许发 tar.xz / tar.gz 这类包（如 Meso）
+            let fname = url.lastPathComponent.lowercased()
+            let flag: String
+            if fname.hasSuffix(".tar.gz") || fname.hasSuffix(".tgz") { flag = "-xzf" }
+            else if fname.hasSuffix(".tar.bz2") { flag = "-xjf" }
+            else { flag = "-xJf" }
+            let r = await Shell.run("/usr/bin/tar", [flag, archive.path, "-C", unpackDir.path])
+            guard r.code == 0 else { throw InstallError.unpackFailed(r.output.suffix(300).description) }
+            candidateApp = findApp(in: unpackDir)
         } else if ext == "dmg" || ext == "img" {
             let mountPoint = work.appendingPathComponent("mnt", isDirectory: true)
             try fm.createDirectory(at: mountPoint, withIntermediateDirectories: true)

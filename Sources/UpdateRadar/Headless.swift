@@ -30,6 +30,32 @@ enum Headless {
         exit(0)
     }
 
+    /// 逐个应用打印 appcast 结果：`--headless-feeds`
+    static func feeds() -> Never {
+        let sema = DispatchSemaphore(value: 0)
+        Task {
+            let apps = AppScanner.scan()
+            print("扫描到 \(apps.count) 个应用")
+            await withTaskGroup(of: String.self) { group in
+                for app in apps {
+                    group.addTask {
+                        guard let feed = app.feedURL, !feed.isEmpty else {
+                            return "\(app.name)\t\(app.version)\t(无 feedURL)"
+                        }
+                        let e = await UpdateEngine.sparkleEntry(for: app)
+                        return "\(app.name)\t本机 \(app.version)\tappcast=\(e?.shortVersion ?? "nil")\t\(feed)"
+                    }
+                }
+                var lines: [String] = []
+                for await l in group { lines.append(l) }
+                for l in lines.sorted() { print(l) }
+            }
+            sema.signal()
+        }
+        sema.wait()
+        exit(0)
+    }
+
     static func run() -> Never {
         let sema = DispatchSemaphore(value: 0)
         Task {

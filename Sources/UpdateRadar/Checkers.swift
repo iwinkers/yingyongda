@@ -339,14 +339,20 @@ final class AppcastParser: NSObject, XMLParserDelegate {
             current = AppcastEntry()
         }
         if inItem, name == "enclosure" {
-            for (key, value) in attributeDict {
-                let k = key.lowercased()
-                if k.hasSuffix("shortversionstring") {
-                    current?.shortVersion = value
-                } else if k.hasSuffix("version") && !k.contains("minimum") && !k.contains("os") {
-                    current?.build = value
-                } else if k == "url" {
-                    current?.downloadURL = value
+            // Sparkle item 里常同时挂完整包和增量包（*.delta / sparkle:deltaFrom），
+            // 增量包只是个补丁，直接下载会得到不可用的文件，必须跳过
+            let isDelta = attributeDict.keys.contains { $0.lowercased().hasSuffix("deltafrom") }
+                || (attributeDict["url"]?.lowercased().hasSuffix(".delta") ?? false)
+            if !isDelta {
+                for (key, value) in attributeDict {
+                    let k = key.lowercased()
+                    if k.hasSuffix("shortversionstring") {
+                        current?.shortVersion = value
+                    } else if k.hasSuffix("version") && !k.contains("minimum") && !k.contains("os") {
+                        current?.build = value
+                    } else if k == "url" {
+                        current?.downloadURL = value
+                    }
                 }
             }
         }
@@ -386,6 +392,12 @@ final class AppcastParser: NSObject, XMLParserDelegate {
     }
 }
 
+/// 版本号里带 beta / alpha / rc / dev 的视为测试版
+func isPrerelease(_ version: String) -> Bool {
+    let v = version.lowercased()
+    return v.contains("beta") || v.contains("alpha") || v.contains("-rc") || v.contains("dev")
+}
+
 enum SparkleChecker {
     static func latest(from feedURL: String) async -> AppcastEntry? {
         // GitHub raw 在国内可能偶发失败，重试一次
@@ -394,8 +406,13 @@ enum SparkleChecker {
             if let data = try? await HTTP.data(from: url, timeout: 25) {
                 let entries = AppcastParser().parse(data)
                 guard !entries.isEmpty else { return nil }
-                return entries.max { a, b in
-                    compareVersions(local: a.shortVersion, remote: b.shortVersion) == .older
+                // 不把测试版当正式更新：优先在稳定版里挑最新
+                let stable = entries.filter { !isPrerelease($0.shortVersion) }
+                let pool = stable.isEmpty ? entries : stable
+                // max(by:) 的闭包语义是「a 排在 b 之前（a 比 b 旧）」，
+                // compareVersions(local:remote:) 返回 .newer 才表示 b 比 a 新
+                return pool.max { a, b in
+                    compareVersions(local: a.shortVersion, remote: b.shortVersion) == .newer
                 }
             }
             if attempt == 0 {
