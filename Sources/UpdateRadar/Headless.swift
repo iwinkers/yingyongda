@@ -195,3 +195,37 @@ enum Headless {
         return ids
     }
 }
+
+extension Headless {
+    /// 列出「登录项与扩展」数据库里的全部记录：`--btm-list`
+    static func btmList() -> Never {
+        let items = BackgroundItemsDB.load()
+        print("共 \(items.count) 条记录，其中失效 \(items.filter(\.isOrphan).count) 条")
+        for item in items {
+            let flag = item.isOrphan ? "✗ 失效" : "✓"
+            print("  [\(flag)] \(item.name)  |  \(item.kind)  |  \(item.bundleId.isEmpty ? "-" : item.bundleId)  |  \(item.path ?? "路径未知")")
+        }
+        exit(0)
+    }
+
+    /// 删除指定名称或 bundle id 的后台项：`--btm-remove <名称|bundleid>`
+    static func btmRemove(_ target: String) -> Never {
+        let sema = DispatchSemaphore(value: 0)
+        Task {
+            let all = BackgroundItemsDB.load()
+            let matched = all.filter { $0.name == target || $0.bundleId == target }
+            guard !matched.isEmpty else {
+                print("没找到：\(target)")
+                sema.signal()
+                return
+            }
+            print("匹配 \(matched.count) 条：")
+            for m in matched { print("  \(m.name)  \(m.storeFile)#\(m.recordIndex)") }
+            let result = await BackgroundItemsDB.remove(matched)
+            print(result.succeeded ? "已移除 \(result.removed) 条" : "失败：\(result.failed.joined(separator: " / "))")
+            sema.signal()
+        }
+        sema.wait()
+        exit(0)
+    }
+}
