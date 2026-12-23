@@ -222,6 +222,9 @@ final class UpdateEngine: ObservableObject {
     }
 
     nonisolated static func evaluate(app: InstalledApp, masIDs: Set<String>, skipStore: Bool = false) async -> AppUpdate? {
+        // iOS 应用（Wrapper 结构）只能从 App Store 更新，桌面渠道查到的一定是另一个发行版，直接不参与比对
+        if AppScanner.isIOSWrapper(app.path) { return nil }
+
         // App Store 装的应用（带 _MASReceipt）只能用商店更新，
         // 同名的 Homebrew / 官网直装版属于另一个发行渠道，版本号不可比，不能拿来提示"有新版本"
         let isMasApp = FileManager.default.fileExists(

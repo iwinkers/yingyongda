@@ -49,9 +49,32 @@ enum AppScanner {
         return result
     }
 
+    /// Info.plist 位置：普通 App 在 Contents 里；iOS App（Mac 上的 iPad 应用）为 X.app/Wrapper/xxx.app/Info.plist
+    static func plistURL(for url: URL) -> URL? {
+        let direct = url.appendingPathComponent("Contents/Info.plist")
+        if fm.fileExists(atPath: direct.path) { return direct }
+        let wrapper = url.appendingPathComponent("Wrapper")
+        if let kids = try? fm.contentsOfDirectory(atPath: wrapper.path) {
+            for k in kids.sorted() where k.hasSuffix(".app") {
+                let p = wrapper.appendingPathComponent(k).appendingPathComponent("Info.plist")
+                if fm.fileExists(atPath: p.path) { return p }
+            }
+        }
+        // 少数 iOS 包直接放顶层
+        let top = url.appendingPathComponent("Info.plist")
+        return fm.fileExists(atPath: top.path) ? top : nil
+    }
+
+    /// iOS App（Wrapper 结构）由 App Store 分发，不参与桌面渠道的更新检查
+    static func isIOSWrapper(_ url: URL) -> Bool {
+        fm.fileExists(atPath: url.appendingPathComponent("Wrapper").path)
+    }
+
+    private static let fm = FileManager.default
+
     private static func readApp(at url: URL) -> InstalledApp? {
-        let plistURL = url.appendingPathComponent("Contents/Info.plist")
-        guard let data = try? Data(contentsOf: plistURL),
+        guard let infoURL = plistURL(for: url),
+              let data = try? Data(contentsOf: infoURL),
               let dict = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any]
         else { return nil }
 

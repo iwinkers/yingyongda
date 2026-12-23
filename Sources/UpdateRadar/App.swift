@@ -30,6 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let idx = args.firstIndex(of: "--install"), idx + 1 < args.count {
             Headless.installTest(args[idx + 1])
         }
+        if args.contains("--list-apps") {
+            Headless.listApps()
+        }
         if args.contains("--headless-check") {
             Headless.run()
         }

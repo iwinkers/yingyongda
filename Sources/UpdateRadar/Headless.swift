@@ -255,6 +255,18 @@ extension Headless {
         exit(0)
     }
 
+    /// 调试：按扫描器的规则列出本机全部应用（含 iOS 包装应用）
+    static func listApps() {
+        let apps = AppScanner.scan()
+        let ios = apps.filter { AppScanner.isIOSWrapper($0.path) }
+        print("共 \(apps.count) 个应用（其中 iOS 应用 \(ios.count) 个）")
+        for a in apps {
+            let tag = AppScanner.isIOSWrapper(a.path) ? "iOS" : "mac"
+            print("  [\(tag)] \(a.name)  \(a.bundleId)  \(a.version)  \(a.path.path)")
+        }
+        exit(0)
+    }
+
     /// 调试：打印清理扫描结果
     static func clean(_ kind: String) {
         let items: [CleanItem]
