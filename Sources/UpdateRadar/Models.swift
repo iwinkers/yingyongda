@@ -89,3 +89,85 @@ struct InstallState: Identifiable, Equatable {
     var failed: Bool = false
     var message: String = ""
 }
+
+// MARK: - 扫描结果缓存（让重启后先显示上次的结果）
+
+struct CachedApp: Codable {
+    let id: String
+    let name: String
+    let bundleId: String
+    let version: String
+    let build: String
+    let path: String
+    let feedURL: String?
+
+    init(_ app: InstalledApp) {
+        self.id = app.id
+        self.name = app.name
+        self.bundleId = app.bundleId
+        self.version = app.version
+        self.build = app.build
+        self.path = app.path.path
+        self.feedURL = app.feedURL
+    }
+
+    var app: InstalledApp {
+        InstalledApp(
+            id: id, name: name, bundleId: bundleId,
+            version: version, build: build,
+            path: URL(fileURLWithPath: path), feedURL: feedURL
+        )
+    }
+}
+
+struct CachedUpdate: Codable {
+    let app: CachedApp
+    let latestVersion: String
+    let channel: String
+    let storeID: String?
+    let caskToken: String?
+    let downloadURL: String?
+    let pageURL: String?
+    let canAutoInstall: Bool
+    let note: String?
+    let releaseNotes: String?
+    let sha256: String?
+
+    init(_ update: AppUpdate) {
+        self.app = CachedApp(update.app)
+        self.latestVersion = update.latestVersion
+        self.channel = update.channel.rawValue
+        self.storeID = update.storeID
+        self.caskToken = update.caskToken
+        self.downloadURL = update.downloadURL
+        self.pageURL = update.pageURL
+        self.canAutoInstall = update.canAutoInstall
+        self.note = update.note
+        self.releaseNotes = update.releaseNotes
+        self.sha256 = update.sha256
+    }
+
+    var update: AppUpdate? {
+        guard let ch = UpdateChannel(rawValue: channel) else { return nil }
+        return AppUpdate(
+            app: app.app,
+            latestVersion: latestVersion,
+            channel: ch,
+            storeID: storeID,
+            caskToken: caskToken,
+            downloadURL: downloadURL,
+            pageURL: pageURL,
+            canAutoInstall: canAutoInstall,
+            note: note,
+            releaseNotes: releaseNotes,
+            sha256: sha256
+        )
+    }
+}
+
+struct CachedScan: Codable {
+    let savedAt: Date
+    let lastCheck: Date?
+    let apps: [CachedApp]
+    let updates: [CachedUpdate]
+}

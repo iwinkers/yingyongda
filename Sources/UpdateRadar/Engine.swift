@@ -34,6 +34,50 @@ final class UpdateEngine: ObservableObject {
     private var masIDs: Set<String> = []
     private var hasLoadedMAS = false
 
+    init() {
+        restoreCache()
+    }
+
+    // MARK: - 重启沿用上次结果
+
+    /// 缓存文件：~/Library/Application Support/UpdateRadar/cache.json
+    nonisolated static var cacheURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("UpdateRadar", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("cache.json")
+    }
+
+    /// 启动时先把上次的扫描结果读回内存，界面立刻有内容，不用等全量扫描
+    private func restoreCache() {
+        guard let data = try? Data(contentsOf: Self.cacheURL),
+              let cached = try? JSONDecoder().decode(CachedScan.self, from: data)
+        else { return }
+
+        allApps = cached.apps.map(\.app).filter { !ignoredBundleIds.contains($0.bundleId) }
+        updates = cached.updates.compactMap(\.update).filter { update in
+            if ignoredBundleIds.contains(update.app.bundleId) { return false }
+            if skipAppStore && update.channel == .appStore { return false }
+            return true
+        }
+        lastCheck = cached.lastCheck
+        if !allApps.isEmpty { phase = .finished }
+    }
+
+    /// 结果有变化就落盘，退出再打开能接着用
+    func saveCache() {
+        let cached = CachedScan(
+            savedAt: Date(),
+            lastCheck: lastCheck,
+            apps: allApps.map(CachedApp.init),
+            updates: updates.map(CachedUpdate.init)
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(cached) else { return }
+        try? data.write(to: Self.cacheURL, options: .atomic)
+    }
+
     var isBusy: Bool {
         phase.isRunning || installs.values.contains { !$0.finished }
     }
@@ -57,12 +101,14 @@ final class UpdateEngine: ObservableObject {
     func ignore(app: InstalledApp) {
         ignoredApps[app.bundleId] = app.name
         appendLog("已忽略：\(app.name)")
+        saveCache()
     }
 
     func unignore(bundleId: String) {
         let name = ignoredApps[bundleId] ?? bundleId
         ignoredApps.removeValue(forKey: bundleId)
         appendLog("已恢复检查：\(name)")
+        saveCache()
     }
 
     /// 卸载完成后把它从列表里摘掉
@@ -72,6 +118,7 @@ final class UpdateEngine: ObservableObject {
         installs.removeValue(forKey: app.id)
         ignoredApps.removeValue(forKey: app.bundleId)
         appendLog("已卸载：\(app.name)")
+        saveCache()
     }
 
     /// 供 UI 展示「已忽略的 App」列表
@@ -82,17 +129,30 @@ final class UpdateEngine: ObservableObject {
 
     // MARK: - 检测
 
-    /// 启动时或打开面板时调用，30 分钟内不重复检查
+    /// 启动时调用：先沿用上次结果，只有「从没扫过」或「距上次超过 6 小时」才重新扫描
     func checkIfNeeded() async {
         if phase.isRunning { return }
-        if let last = lastCheck, Date().timeIntervalSince(last) < 1800 { return }
+
+        // 一次结果都没有（首次启动 / 缓存被清）才立刻扫描
+        guard !allApps.isEmpty else {
+            await checkAll()
+            return
+        }
+
+        guard let last = lastCheck else { return }
+        let age = Date().timeIntervalSince(last)
+        guard age > 6 * 3600 else { return }   // 6 小时内直接用上次结果，不动后台
+
+        // 先让界面稳定显示上次结果，再在后台静默刷新
+        try? await Task.sleep(nanoseconds: 15 * 1_000_000_000)
+        guard !phase.isRunning else { return }
         await checkAll()
     }
 
     func checkAll() async {
         guard !phase.isRunning else { return }
         errorBanner = nil
-        updates = []
+        // 不清空已有结果：扫描期间界面继续显示上次数据，扫完再整体替换
         phase = .scanning
         activity = "正在扫描已安装的应用…"
 
@@ -136,6 +196,7 @@ final class UpdateEngine: ObservableObject {
         phase = .finished
         activity = ""
         lastCheck = Date()
+        saveCache()
         appendLog("检测完成：\(apps.count) 个应用，\(updates.count) 个可更新")
     }
 
@@ -342,6 +403,7 @@ final class UpdateEngine: ObservableObject {
                 version: newVersion, build: old.build, path: old.path, feedURL: old.feedURL
             )
         }
+        saveCache()
     }
 
     private func installFromAppStore(_ update: AppUpdate) async throws {
