@@ -632,7 +632,15 @@ struct AppRowView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 12.5))
                             .foregroundStyle(.orange)
-                            .help(state.message)
+                        if !state.message.isEmpty {
+                            Text(state.message)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: 210, alignment: .trailing)
+                                .help(state.message)
+                        }
                         Button("重试") {
                             engine.installs[update.id] = nil
                             Task { await engine.install(update) }

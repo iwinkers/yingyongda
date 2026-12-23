@@ -22,6 +22,37 @@ enum InstallError: LocalizedError {
     }
 }
 
+/// 安装日志（落盘，便于事后排查失败原因）
+enum InstallLog {
+    static let url = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Logs/应用搭.log")
+
+    static func write(_ line: String) {
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        guard let data = "[\(stamp.string(from: Date()))] \(line)\n".data(using: .utf8) else { return }
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: url.path) {
+            try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url)
+            return
+        }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            try? handle.close()
+        }
+    }
+
+    static func trimIfNeeded() {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attrs[.size] as? Int, size > 1_000_000,
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+        let keep = text.split(separator: "\n").suffix(2000).joined(separator: "\n")
+        try? keep.write(to: url, atomically: true, encoding: .utf8)
+    }
+}
+
 /// 下载器（带进度）
 final class FileDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     static let shared = FileDownloader()
@@ -154,6 +185,22 @@ enum CurlDownloader {
 }
 
 /// 通过官方安装包直链（dmg / zip）下载并替换安装
+    /// 清理上次异常退出遗留的磁盘映像挂载（Homebrew dmg / 本应用 mnt），否则 attach 会报「资源忙」
+    static func detachStaleMounts() async {
+        let r = await Shell.run("/usr/bin/hdiutil", ["info"])
+        var devices: Set<String> = []
+        for raw in r.output.split(separator: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("/dev/disk") else { continue }
+            guard line.contains("/private/tmp/homebrew-dmg") || line.contains("UpdateRadar-") else { continue }
+            if let dev = line.split(separator: " ").first { devices.insert(String(dev)) }
+        }
+        for dev in devices {
+            _ = await Shell.run("/usr/bin/hdiutil", ["detach", "-force", dev])
+            InstallLog.write("清理残留挂载 \(dev)")
+        }
+    }
+
     static func installArchive(
         app: InstalledApp,
         downloadURL: String,
@@ -235,11 +282,25 @@ enum CurlDownloader {
         } else if ext == "dmg" || ext == "img" {
             let mountPoint = work.appendingPathComponent("mnt", isDirectory: true)
             try fm.createDirectory(at: mountPoint, withIntermediateDirectories: true)
-            let r = await Shell.run("/usr/bin/hdiutil", [
+            await detachStaleMounts()
+            var attach = await Shell.run("/usr/bin/hdiutil", [
                 "attach", "-nobrowse", "-readonly", "-noverify",
                 "-mountpoint", mountPoint.path, archive.path
             ])
-            guard r.code == 0 else { throw InstallError.unpackFailed(r.output.suffix(300).description) }
+            if attach.code != 0 {
+                // 常见原因：上次安装异常退出留下的挂载占着卷，清理后重试一次
+                InstallLog.write("attach 第一次失败：\(attach.output.suffix(200))")
+                await detachStaleMounts()
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                attach = await Shell.run("/usr/bin/hdiutil", [
+                    "attach", "-nobrowse", "-readonly", "-noverify",
+                    "-mountpoint", mountPoint.path, archive.path
+                ])
+            }
+            guard attach.code == 0 else {
+                InstallLog.write("attach 最终失败：\(attach.output.suffix(300))")
+                throw InstallError.unpackFailed(attach.output.suffix(300).description)
+            }
             mounted = mountPoint.path
 
             guard let found = findApp(in: mountPoint) else {

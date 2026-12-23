@@ -338,6 +338,8 @@ final class UpdateEngine: ObservableObject {
 
         installs[update.id] = InstallState(id: update.id, phase: "准备中…", fraction: nil)
         appendLog("▶︎ 开始更新 \(update.app.name)：\(update.app.version) → \(update.latestVersion)")
+        InstallLog.trimIfNeeded()
+        InstallLog.write("▶︎ 开始更新 \(update.app.name)：\(update.app.version) → \(update.latestVersion)（\(update.channel.rawValue)）")
 
         do {
             switch update.channel {
@@ -360,6 +362,7 @@ final class UpdateEngine: ObservableObject {
             installs[update.id]?.failed = true
             installs[update.id]?.finished = true
             installs[update.id]?.phase = "失败"
+            InstallLog.write("✗ \(update.app.name) \(update.app.version) → \(update.latestVersion) [\(update.channel.rawValue)] 失败：\(error.localizedDescription)")
             if update.channel == .appStore, let sid = update.storeID {
                 installs[update.id]?.message = "已打开 App Store，请在商店内完成更新"
                 appendLog("✗ \(update.app.name) 无法自动更新，已打开 App Store 页面")
@@ -378,6 +381,7 @@ final class UpdateEngine: ObservableObject {
             installs[update.id]?.finished = true
             installs[update.id]?.failed = true
             installs[update.id]?.phase = "未能更新"
+            InstallLog.write("✗ \(update.app.name) 安装后版本仍为 \(newVersion)，未达到 \(update.latestVersion)")
             if update.channel == .appStore, let sid = update.storeID {
                 installs[update.id]?.message = "请在 App Store 中完成更新（已打开商店页面）"
                 appendLog("✗ \(update.app.name) 未能自动更新，已打开 App Store 页面")
