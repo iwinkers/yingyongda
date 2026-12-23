@@ -67,6 +67,25 @@ enum Uninstaller {
             add("~/Library/Application Scripts/\(bid)", "应用脚本")
             add("~/Library/Preferences/\(bid).plist", "偏好设置")
 
+            // Sparkle 更新器的下载/暂存缓存
+            add("~/Library/Caches/\(bid).ShipIt", "更新器缓存")
+            add("~/Library/Caches/\(bid).ShipIt2", "更新器缓存")
+
+            // 沙盒脚本目录常带 TeamID 前缀（3JTPEA4UU7.com.xxx），按包含关系再扫一遍
+            for p in children(of: "~/Library/Application Scripts", where: {
+                isRelated($0, bid: bid, name: name, nameUsable: nameUsable)
+            }) {
+                add(p, "应用脚本（沙盒组）")
+            }
+
+            // 崩溃报告
+            for p in crashReports(under: "~/Library/Logs/DiagnosticReports", bid: bid, name: name, nameUsable: nameUsable) {
+                add(p, "崩溃报告")
+            }
+            for p in crashReports(under: "~/Library/Logs/CrashReporter", bid: bid, name: name, nameUsable: nameUsable) {
+                add(p, "崩溃报告")
+            }
+
             // ByHost 偏好
             for p in children(of: "~/Library/Preferences/ByHost", where: { $0.hasPrefix(bid) }) {
                 add(p, "偏好设置（按主机）")
@@ -93,6 +112,12 @@ enum Uninstaller {
             for p in launchdPlists(under: "/Library/LaunchDaemons", bid: bid, name: name, nameUsable: nameUsable) {
                 add(p, "守护进程（系统级）", admin: true, launchd: true)
             }
+            // pkg 安装收据：不清会在 pkgutil 里继续列着这个应用
+            add("/private/var/db/receipts/\(bid).bom", "安装收据（pkg）", admin: true)
+            add("/private/var/db/receipts/\(bid).plist", "安装收据（pkg）", admin: true)
+            for p in crashReports(under: "/Library/Logs/DiagnosticReports", bid: bid, name: name, nameUsable: nameUsable) {
+                add(p, "崩溃报告（系统级）", admin: true)
+            }
         }
         if nameUsable {
             add("/Library/Application Support/\(name)", "应用数据（系统级）", admin: true)
@@ -114,6 +139,40 @@ enum Uninstaller {
         let path = dir.hasPrefix("~") ? home + dir.dropFirst() : dir
         guard let names = try? fm.contentsOfDirectory(atPath: path) else { return [] }
         return names.filter(predicate).map { (path as NSString).appendingPathComponent($0) }.sorted()
+    }
+
+    /// 崩溃报告文件（.ips / .crash / .diag），文件名带应用名或 bundle id
+    private static func crashReports(under dir: String, bid: String, name: String, nameUsable: Bool) -> [String] {
+        let suffixes = [".ips", ".crash", ".diag", ".hang"]
+        return children(of: dir) { entry in
+            guard suffixes.contains(where: { entry.lowercased().hasSuffix($0) }) else { return false }
+            if entry.contains(bid) { return true }
+            if nameUsable, entry.hasPrefix(name) { return true }
+            return false
+        }
+    }
+
+    /// 程序坞里是否固定了这个应用（只做提示，不自动改程序坞）
+    private static func dockHasPinned(_ appPath: String) -> Bool {
+        let plistPath = NSHomeDirectory() + "/Library/Preferences/com.apple.dock.plist"
+        guard let data = fm.contents(atPath: plistPath),
+              let root = try? PropertyListSerialization.propertyList(from: data, format: nil)
+        else { return false }
+
+        var found = false
+        func walk(_ node: Any) {
+            if found { return }
+            if let text = node as? String {
+                let decoded = text.removingPercentEncoding ?? text
+                if decoded.contains(appPath) { found = true }
+            } else if let array = node as? [Any] {
+                array.forEach(walk)
+            } else if let dict = node as? [String: Any] {
+                dict.values.forEach(walk)
+            }
+        }
+        walk(root)
+        return found
     }
 
     private static func launchdPlists(under dir: String, bid: String, name: String, nameUsable: Bool) -> [String] {
@@ -200,9 +259,13 @@ enum Uninstaller {
         let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
         _ = await Shell.run(lsregister, ["-u", app.path.path])
 
-        report.notes = [
+        var notes = [
             "通知与「登录项与扩展」条目由系统数据库维护，删除应用后系统会自动回收；若「系统设置 › 通用 › 登录项与扩展」里仍显示残留，点一下即可移除。"
         ]
+        if dockHasPinned(app.path.path) {
+            notes.append("程序坞里还留着「\(app.name)」的图标：右键 › 选项 › 从程序坞中移除即可（为避免动到系统设置，程序坞不自动改）。")
+        }
+        report.notes = notes
         return report
     }
 
