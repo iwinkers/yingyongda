@@ -55,9 +55,10 @@ final class UpdateEngine: ObservableObject {
               let cached = try? JSONDecoder().decode(CachedScan.self, from: data)
         else { return }
 
-        allApps = cached.apps.map(\.app).filter { !ignoredBundleIds.contains($0.bundleId) }
+        allApps = cached.apps.map(\.app).filter { !ignoredBundleIds.contains($0.bundleId) && !Self.isStoreManaged($0) }
         updates = cached.updates.compactMap(\.update).filter { update in
             if ignoredBundleIds.contains(update.app.bundleId) { return false }
+            if Self.isStoreManaged(update.app) { return false }
             if skipAppStore && update.channel == .appStore { return false }
             return true
         }
@@ -91,7 +92,7 @@ final class UpdateEngine: ObservableObject {
 
     /// 设置变化后立即从已有结果里摘掉被忽略的条目，不用等下一轮检测
     private func applyIgnores() {
-        allApps.removeAll { ignoredBundleIds.contains($0.bundleId) }
+        allApps.removeAll { ignoredBundleIds.contains($0.bundleId) || Self.isStoreManaged($0) }
         updates.removeAll { update in
             if ignoredBundleIds.contains(update.app.bundleId) { return true }
             if skipAppStore && update.channel == .appStore { return true }
@@ -157,7 +158,7 @@ final class UpdateEngine: ObservableObject {
         phase = .scanning
         activity = "正在扫描已安装的应用…"
 
-        let apps = AppScanner.scan().filter { !ignoredBundleIds.contains($0.bundleId) }
+        let apps = AppScanner.scan().filter { !ignoredBundleIds.contains($0.bundleId) && !Self.isStoreManaged($0) }
         allApps = apps
 
         if !hasLoadedMAS {
@@ -219,6 +220,14 @@ final class UpdateEngine: ObservableObject {
     nonisolated static func storeLookup(app: InstalledApp, skip: Bool) async -> StoreLookup? {
         if skip { return nil }
         return await AppStoreChecker.lookup(bundleId: app.bundleId)
+    }
+
+    /// App Store 下载的应用（含 iPad 应用）一律不出现在应用搭里
+    nonisolated static func isStoreManaged(_ app: InstalledApp) -> Bool {
+        if AppScanner.isIOSWrapper(app.path) { return true }
+        return FileManager.default.fileExists(
+            atPath: app.path.appendingPathComponent("Contents/_MASReceipt/receipt").path
+        )
     }
 
     nonisolated static func evaluate(app: InstalledApp, masIDs: Set<String>, skipStore: Bool = false) async -> AppUpdate? {
