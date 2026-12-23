@@ -10,9 +10,6 @@ struct RowModel: Identifiable {
 enum FilterKind: String, CaseIterable, Identifiable, Hashable {
     case updates
     case auto
-    case store
-    case brew
-    case direct
     case latest
 
     var id: String { rawValue }
@@ -21,9 +18,6 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .updates: return "全部可更新"
         case .auto: return "可自动安装"
-        case .store: return "App Store"
-        case .brew: return "Homebrew"
-        case .direct: return "官网直更"
         case .latest: return "已是最新"
         }
     }
@@ -32,9 +26,6 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .updates: return "arrow.down.circle"
         case .auto: return "bolt"
-        case .store: return "bag"
-        case .brew: return "cup.and.saucer"
-        case .direct: return "globe"
         case .latest: return "checkmark.seal"
         }
     }
@@ -52,9 +43,6 @@ struct MainWindow: View {
         switch kind {
         case .updates: return engine.updates.count
         case .auto: return engine.autoInstallableCount
-        case .store: return engine.updates.filter { $0.channel == .appStore }.count
-        case .brew: return engine.updates.filter { $0.channel == .homebrew }.count
-        case .direct: return engine.updates.filter { $0.channel == .sparkle }.count
         case .latest: return latestCount
         }
     }
@@ -75,9 +63,6 @@ struct MainWindow: View {
             var pool = engine.updates
             switch current {
             case .auto: pool = pool.filter(\.canAutoInstall)
-            case .store: pool = pool.filter { $0.channel == .appStore }
-            case .brew: pool = pool.filter { $0.channel == .homebrew }
-            case .direct: pool = pool.filter { $0.channel == .sparkle }
             default: break
             }
             list = pool.map { RowModel(app: $0.app, update: $0) }
@@ -117,10 +102,6 @@ struct MainWindow: View {
             groupHeader("更新")
             sideRow(.updates)
             sideRow(.auto)
-            groupHeader("更新来源")
-            sideRow(.store)
-            sideRow(.brew)
-            sideRow(.direct)
             groupHeader("状态")
             sideRow(.latest)
         }
@@ -140,13 +121,6 @@ struct MainWindow: View {
             } else {
                 sideLabel(kind)
                     .tag(kind)
-            }
-        }
-        .contextMenu {
-            if kind == .store {
-                Button(engine.skipAppStore ? "恢复检查 App Store 更新" : "不再检查 App Store 更新") {
-                    engine.skipAppStore.toggle()
-                }
             }
         }
     }
