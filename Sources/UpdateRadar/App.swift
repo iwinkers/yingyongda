@@ -9,7 +9,7 @@ enum AppMain {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(.regular)
         app.run()
     }
 }
@@ -17,7 +17,13 @@ enum AppMain {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var engine: UpdateEngine?
-    private var statusController: StatusItemController?
+    private var autoTimer: Timer?
+    private var selfChecking = false
+
+    private var autoUpdateSelf: Bool {
+        get { UserDefaults.standard.bool(forKey: "autoUpdateSelf") }
+        set { UserDefaults.standard.set(newValue, forKey: "autoUpdateSelf") }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = ProcessInfo.processInfo.arguments
@@ -51,11 +57,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in await PanelPreview.renderUninstall(target: target, to: out) }
             return
         }
-        if let idx = args.firstIndex(of: "--render-panel"), idx + 1 < args.count {
-            let out = args[idx + 1]
-            Task { @MainActor in await PanelPreview.render(to: out) }
-            return
-        }
         if let idx = args.firstIndex(of: "--render-window"), idx + 1 < args.count {
             let out = args[idx + 1]
             let dark = args.contains("--dark")
@@ -67,29 +68,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let created = UpdateEngine()
         engine = created
-        statusController = StatusItemController(engine: created)
 
         // 启动即做一次检测，30 分钟内不重复
         Task { @MainActor in
             await created.checkIfNeeded()
         }
 
-        // 首次启动主动露出主窗口，之后安静待在菜单栏；--show-window 可强制露出
-        let defaults = UserDefaults.standard
-        if args.contains("--show-window") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                MainWindowController.shared.show(engine: created)
-            }
-        } else if !defaults.bool(forKey: "hasLaunchedBefore") {
-            defaults.set(true, forKey: "hasLaunchedBefore")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                MainWindowController.shared.show(engine: created)
-            }
+        scheduleSelfUpdateTimer()
+
+        // 普通窗口应用：启动即露出主窗口
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            NSApp.activate(ignoringOtherApps: true)
+            MainWindowController.shared.show(engine: created)
         }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        false
+        true
+    }
+
+    // MARK: - 应用搭自身更新（后台静默，不再有菜单栏入口）
+
+    /// 每 6 小时静默检查一次；勾选自动更新时启动 30 秒后先跑一轮
+    private func scheduleSelfUpdateTimer() {
+        let timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.runAutoSelfUpdate() }
+        }
+        timer.tolerance = 600
+        autoTimer = timer
+        if autoUpdateSelf {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+                self?.runAutoSelfUpdate()
+            }
+        }
+    }
+
+    private func runAutoSelfUpdate() {
+        guard autoUpdateSelf, !selfChecking else { return }
+        selfChecking = true
+        Task { @MainActor in
+            let result = await SelfUpdate.check()
+            selfChecking = false
+            guard case .newer(_, let hasPackage) = result, hasPackage,
+                  let info = SelfUpdate.pendingRelease else { return }
+            engine?.appendLog("应用搭发现新版本，自动更新")
+            do {
+                try await SelfUpdate.install(info) { [weak self] phase in
+                    self?.engine?.appendLog("应用搭自更新：\(phase)")
+                }
+                NSApp.terminate(nil)
+            } catch {
+                engine?.appendLog("应用搭自更新失败：\(error.localizedDescription)")
+            }
+        }
     }
 
     /// 只保留必需的应用菜单（无「设置…」），窗口菜单提供关闭
@@ -116,20 +147,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.windowsMenu = windowMenu
 
         NSApp.mainMenu = mainMenu
-    }
-}
-
-struct MenuBarLabel: View {
-    @ObservedObject var engine: UpdateEngine
-
-    var body: some View {
-        HStack(spacing: 2) {
-            Image(systemName: "arrow.down.app.fill")
-            if !engine.updates.isEmpty {
-                Text("\(engine.updates.count)")
-            }
-        }
-        .task { await engine.checkIfNeeded() }
     }
 }
 

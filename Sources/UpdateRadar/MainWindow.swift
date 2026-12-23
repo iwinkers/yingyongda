@@ -271,17 +271,6 @@ struct MainWindow: View {
                         }
                         .controlSize(.large)
                         .help("重新检查所有应用的更新")
-
-                        Button {
-                            Task { await engine.installAll() }
-                        } label: {
-                            Label("全部更新", systemImage: "arrow.down.circle")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .disabled(engine.autoInstallableCount == 0
-                                  || engine.installs.values.contains { !$0.finished })
-                        .help("安装所有可自动更新的应用")
                     }
                 }
             }
