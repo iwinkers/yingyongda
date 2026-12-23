@@ -44,6 +44,7 @@ struct MainWindow: View {
     @ObservedObject var engine: UpdateEngine
     @State private var filter: FilterKind = .updates
     @State private var showLogs = false
+    @Environment(\.controlActiveState) private var controlActiveState
 
     private var current: FilterKind { filter }
 
@@ -152,33 +153,39 @@ struct MainWindow: View {
 
     private func groupHeader(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 11.5, weight: .semibold))
+            .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(.secondary)
-            .padding(.top, 12)
+            .padding(.top, 14)
             .padding(.bottom, 1)
             .listRowSeparator(.hidden)
             .selectionDisabled()
     }
 
-    private func sideLabel(_ kind: FilterKind) -> some View {
-        Label {
-            Text(kind.title)
-                .font(.system(size: 13.5))
-        } icon: {
-            Image(systemName: kind.icon)
-                .font(.system(size: 13.5))
-                .foregroundStyle(Color.accentColor)
+    private func iconColor(_ kind: FilterKind) -> AnyShapeStyle {
+        if filter == kind {
+            // 选中行：窗口为活动状态时系统把文字反白，图标随之反白，避免高亮底上看不见
+            return controlActiveState == .key ? AnyShapeStyle(Color.white) : AnyShapeStyle(Color.accentColor)
         }
-        .padding(.vertical, 3)
+        return AnyShapeStyle(Color.accentColor)
+    }
+
+    private func sideLabel(_ kind: FilterKind) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: kind.icon)
+                .font(.system(size: 15))
+                .foregroundStyle(iconColor(kind))
+                .frame(width: 22)
+            Text(kind.title)
+                .font(.system(size: 15))
+        }
+        .padding(.vertical, 4)
     }
 
     private var appHeader: some View {
-        HStack(spacing: 8) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 26, height: 26)
+        HStack(spacing: 10) {
+            BrandIcon(size: 34)
             Text("应用搭")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 17.5, weight: .semibold))
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
@@ -500,5 +507,27 @@ struct LogSheet: View {
             }
         }
         .frame(width: 760, height: 480)
+    }
+}
+/// 侧边栏左上角的品牌图标：浅色 / 深色两套 PNG，跟随系统外观切换
+struct BrandIcon: View {
+    var size: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var image: NSImage? {
+        let name = colorScheme == .dark ? "AppIconDark" : "AppIconLight"
+        if let url = Bundle.main.url(forResource: name, withExtension: "png"),
+           let img = NSImage(contentsOf: url) {
+            return img
+        }
+        return NSApp.applicationIconImage
+    }
+
+    var body: some View {
+        Image(nsImage: image ?? NSImage())
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(contentMode: .fit)
+            .frame(width: size, height: size)
     }
 }

@@ -37,7 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let idx = args.firstIndex(of: "--render-window"), idx + 1 < args.count {
             let out = args[idx + 1]
-            Task { @MainActor in await PanelPreview.renderWindow(to: out) }
+            let dark = args.contains("--dark")
+            Task { @MainActor in await PanelPreview.renderWindow(to: out, dark: dark) }
             return
         }
 

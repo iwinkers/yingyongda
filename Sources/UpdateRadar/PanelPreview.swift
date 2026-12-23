@@ -30,7 +30,8 @@ enum PanelPreview {
     /// 调试用：把主窗口离屏渲染成 PNG
     /// 用法：UpdateRadar --render-window /tmp/window.png
     @MainActor
-    static func renderWindow(to path: String) async {
+    static func renderWindow(to path: String, dark: Bool = false) async {
+        if dark { NSApp.appearance = NSAppearance(named: .darkAqua) }
         let engine = UpdateEngine()
         await engine.checkAll()
 

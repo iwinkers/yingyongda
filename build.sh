@@ -43,6 +43,14 @@ fi
 if [ ! -f "$APP/Contents/Resources/AppIcon.icns" ] && [ -f Resources/AppIcon.icns ]; then
   cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 fi
+# 名称旁的品牌图标：浅/深两套 PNG，随系统外观切换
+if [ -f Resources/AppIcon.icon/Assets/icon-light.png ]; then
+  cp Resources/AppIcon.icon/Assets/icon-light.png "$APP/Contents/Resources/AppIconLight.png"
+fi
+if [ -f Resources/AppIcon.icon/Assets/icon-dark.png ]; then
+  cp Resources/AppIcon.icon/Assets/icon-dark.png "$APP/Contents/Resources/AppIconDark.png"
+fi
+
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 echo "▸ 签名（ad-hoc）…"
