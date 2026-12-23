@@ -97,14 +97,14 @@ struct MainWindow: View {
             sideRow(.latest)
         }
         .listStyle(.sidebar)
-        .contentMargins(.top, 6, for: .scrollContent)
+        .contentMargins(.top, 14, for: .scrollContent)
         .navigationSplitViewColumnWidth(min: 210, ideal: 232, max: 290)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 appHeader
                 searchField
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 14)
             }
         }
     }
@@ -141,7 +141,7 @@ struct MainWindow: View {
             Text(kind.title)
                 .font(.system(size: 15))
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 7)
     }
 
     private var searchField: some View {
@@ -176,8 +176,8 @@ struct MainWindow: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
     }
 
     // MARK: - 详情
