@@ -245,7 +245,7 @@ struct MainWindow: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
-        .padding(.top, -16)
+        .padding(.top, -5)
         .padding(.bottom, 8)
     }
 
