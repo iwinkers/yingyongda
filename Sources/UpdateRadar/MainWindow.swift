@@ -61,7 +61,7 @@ struct MainWindow: View {
         let args = ProcessInfo.processInfo.arguments
         if let idx = args.firstIndex(of: "--filter"), idx + 1 < args.count,
            let kind = FilterKind(rawValue: args[idx + 1]) {
-            return kind
+            return kind == .uninstall ? .updates : kind
         }
         return .updates
     }
@@ -182,7 +182,7 @@ struct MainWindow: View {
     private var orderedKinds: [FilterKind] {
         let saved = sidebarOrder.split(separator: ",")
             .compactMap { FilterKind(rawValue: String($0)) }
-        if saved.isEmpty { return FilterKind.allCases }
+        if saved.isEmpty { return FilterKind.allCases.filter { $0 != .uninstall } }
         var result = saved
         for kind in FilterKind.allCases where !result.contains(kind) {
             guard let idx = FilterKind.allCases.firstIndex(of: kind) else { continue }
@@ -193,7 +193,8 @@ struct MainWindow: View {
                 result.append(kind)
             }
         }
-        return result
+        // 「应用程序」整页移除，不再出现在侧边栏
+        return result.filter { $0 != .uninstall }
     }
 
     @ViewBuilder
