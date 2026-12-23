@@ -168,7 +168,7 @@ struct MainWindow: View {
         }
         .listStyle(.sidebar)
         .contentMargins(.top, 2, for: .scrollContent)
-        .navigationSplitViewColumnWidth(min: 210, ideal: 232, max: 290)
+        .navigationSplitViewColumnWidth(232)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 appHeader
