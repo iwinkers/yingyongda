@@ -156,10 +156,10 @@ struct MainWindow: View {
     }
 
     private var appHeader: some View {
-        HStack(spacing: 10) {
-            BrandIcon(size: 34)
+        HStack(spacing: 11) {
+            BrandIcon(size: 40)
             Text("应用搭")
-                .font(.system(size: 17.5, weight: .semibold))
+                .font(.system(size: 19.5, weight: .semibold))
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
@@ -503,5 +503,6 @@ struct BrandIcon: View {
             .interpolation(.high)
             .aspectRatio(contentMode: .fit)
             .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous))
     }
 }
