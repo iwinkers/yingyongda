@@ -30,6 +30,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if args.contains("--self-check") {
             Headless.selfCheck()
         }
+        if let idx = args.firstIndex(of: "--plan-uninstall"), idx + 1 < args.count {
+            Headless.uninstallPlan(args[idx + 1])
+        }
+        if let idx = args.firstIndex(of: "--uninstall"), idx + 1 < args.count {
+            Headless.uninstall(args[idx + 1])
+        }
+        if let idx = args.firstIndex(of: "--render-uninstall"), idx + 2 < args.count {
+            let target = args[idx + 1]
+            let out = args[idx + 2]
+            Task { @MainActor in await PanelPreview.renderUninstall(target: target, to: out) }
+            return
+        }
         if let idx = args.firstIndex(of: "--render-panel"), idx + 1 < args.count {
             let out = args[idx + 1]
             Task { @MainActor in await PanelPreview.render(to: out) }

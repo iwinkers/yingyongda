@@ -70,6 +70,66 @@ enum Headless {
     }
 
     /// 命令行安装自检：`--install <应用名片段>`，真实执行一次下载安装
+    static func uninstall(_ target: String) -> Never {
+        let apps = AppScanner.scan()
+        guard let app = apps.first(where: {
+            $0.bundleId.caseInsensitiveCompare(target) == .orderedSame
+                || $0.name.localizedCaseInsensitiveContains(target)
+        }) else {
+            print("✗ 没有匹配到应用：\(target)")
+            exit(2)
+        }
+        let plan = Uninstaller.plan(for: app)
+        print("卸载：\(app.name)  \(app.version)  \(app.bundleId)")
+        print("计划删除 \(plan.count) 项：")
+        plan.forEach { print("  \($0.needsAdmin ? "[管理员] " : "")\($0.label)  →  \($0.path)") }
+
+        let sema = DispatchSemaphore(value: 0)
+        var report: UninstallReport?
+        Task {
+            let result = await Uninstaller.uninstall(app: app, items: plan) { line in
+                print("  · \(line)")
+            }
+            report = result
+            sema.signal()
+        }
+        sema.wait()
+
+        guard let report else { print("✗ 未取得结果"); exit(1) }
+        print("已删除 \(report.removed.count) 项，失败 \(report.failed.count) 项")
+        report.failed.forEach { print("  ✗ \($0)") }
+        report.notes.forEach { print("  ℹ \($0)") }
+        let leftovers = plan.filter { FileManager.default.fileExists(atPath: $0.path) && !$0.needsAdmin }
+        if !leftovers.isEmpty {
+            print("仍有残留：")
+            leftovers.forEach { print("  ⚠ \($0.path)") }
+        } else {
+            print("✓ 用户级残留已全部清除")
+        }
+        exit(report.failed.isEmpty ? 0 : 1)
+    }
+
+    static func uninstallPlan(_ target: String) -> Never {
+        let apps = AppScanner.scan()
+        let matched = apps.filter {
+            $0.bundleId.caseInsensitiveCompare(target) == .orderedSame
+                || $0.name.localizedCaseInsensitiveContains(target)
+                || $0.path.lastPathComponent.localizedCaseInsensitiveContains(target)
+        }
+        guard let app = matched.first else {
+            print("✗ 没有匹配到应用：\(target)")
+            exit(2)
+        }
+        print("目标：\(app.name)  \(app.version)  \(app.bundleId)")
+        print("路径：\(app.path.path)")
+        let plan = Uninstaller.plan(for: app)
+        print("计划删除 \(plan.count) 项：")
+        for item in plan {
+            print("  \(item.needsAdmin ? "[管理员] " : "")\(item.label)  →  \(item.path)")
+        }
+        exit(0)
+    }
+
     static func installTest(_ target: String) -> Never {
         let sema = DispatchSemaphore(value: 0)
         Task {

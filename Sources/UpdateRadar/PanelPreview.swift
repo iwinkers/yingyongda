@@ -27,6 +27,38 @@ enum PanelPreview {
         NSApp.terminate(nil)
     }
 
+    /// 调试用：把卸载确认面板离屏渲染成 PNG
+    /// 用法：UpdateRadar --render-uninstall <应用名或 bundle id> /tmp/uninstall.png
+    @MainActor
+    static func renderUninstall(target: String, to path: String) async {
+        let engines = UpdateEngine()
+        let apps = AppScanner.scan()
+        guard let app = apps.first(where: {
+            $0.bundleId.caseInsensitiveCompare(target) == .orderedSame
+                || $0.name.localizedCaseInsensitiveContains(target)
+        }) else {
+            print("no app matched: \(target)")
+            NSApp.terminate(nil)
+            return
+        }
+        let plan = Uninstaller.plan(for: app)
+        let host = NSHostingView(rootView: UninstallSheet(app: app, engine: engines, initialItems: plan))
+        host.frame = NSRect(x: 0, y: 0, width: 680, height: 580)
+        host.layoutSubtreeIfNeeded()
+
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
+            print("render failed: no bitmap rep")
+            NSApp.terminate(nil)
+            return
+        }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        if let data = rep.representation(using: .png, properties: [:]) {
+            try? data.write(to: URL(fileURLWithPath: path))
+            print("rendered \(Int(host.bounds.width))x\(Int(host.bounds.height)) -> \(path)")
+        }
+        NSApp.terminate(nil)
+    }
+
     /// 调试用：把主窗口离屏渲染成 PNG
     /// 用法：UpdateRadar --render-window /tmp/window.png
     @MainActor

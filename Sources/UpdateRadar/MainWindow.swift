@@ -35,6 +35,7 @@ struct MainWindow: View {
     @ObservedObject var engine: UpdateEngine
     @State private var filter: FilterKind = .updates
     @State private var showLogs = false
+    @State private var uninstallTarget: InstalledApp?
     @Environment(\.controlActiveState) private var controlActiveState
 
     private var current: FilterKind { filter }
@@ -91,6 +92,9 @@ struct MainWindow: View {
         }
         .sheet(isPresented: $showLogs) {
             LogSheet(logs: engine.logs)
+        }
+        .sheet(item: $uninstallTarget) { app in
+            UninstallSheet(app: app, engine: engine)
         }
     }
 
@@ -268,7 +272,9 @@ struct MainWindow: View {
         } else {
             List {
                 ForEach(rows) { row in
-                    AppRowView(row: row, engine: engine)
+                    AppRowView(row: row, engine: engine) { app in
+                        uninstallTarget = app
+                    }
                 }
             }
             .listStyle(.inset)
@@ -297,6 +303,7 @@ struct MainWindow: View {
 struct AppRowView: View {
     let row: RowModel
     @ObservedObject var engine: UpdateEngine
+    var onUninstall: (InstalledApp) -> Void = { _ in }
     @State private var notesExpanded = false
 
     private var channelTitle: String {
@@ -331,7 +338,9 @@ struct AppRowView: View {
                 versionText
 
                 actionArea
-                    .frame(width: 184, alignment: .trailing)
+                    .frame(width: 168, alignment: .trailing)
+
+                rowMenu
             }
 
             if let notes = row.update?.releaseNotes, !notes.isEmpty, notesExpanded {
@@ -343,6 +352,10 @@ struct AppRowView: View {
         .padding(.vertical, 15)
         .contentShape(Rectangle())
         .contextMenu {
+            if !isSelf {
+                Button("卸载「\(row.app.name)」…") { onUninstall(row.app) }
+                Divider()
+            }
             if let notes = row.update?.releaseNotes, !notes.isEmpty {
                 Button(notesExpanded ? "收起更新说明" : "查看更新说明") {
                     withAnimation(.easeInOut(duration: 0.15)) { notesExpanded.toggle() }
@@ -359,6 +372,35 @@ struct AppRowView: View {
             }
             Button("不再检查「\(row.app.name)」") { engine.ignore(app: row.app) }
         }
+    }
+
+    /// 自己不能被自己卸载
+    private var isSelf: Bool {
+        guard let own = Bundle.main.bundleIdentifier else { return false }
+        return row.app.bundleId == own
+    }
+
+    /// 每行右侧的「更多」菜单：卸载 / 打开页面 / 不再检查
+    private var rowMenu: some View {
+        Menu {
+            if !isSelf {
+                Button("卸载「\(row.app.name)」…") { onUninstall(row.app) }
+                Divider()
+            }
+            if let page = row.update?.pageURL, let url = URL(string: page) {
+                Button("打开应用页面") { NSWorkspace.shared.open(url) }
+                Divider()
+            }
+            Button("不再检查此应用") { engine.ignore(app: row.app) }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 16))
+                .foregroundStyle(.secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("更多操作")
     }
 
     @ViewBuilder
@@ -464,6 +506,189 @@ struct AppRowView: View {
             Text("最新")
                 .font(.system(size: 13))
                 .foregroundStyle(.tertiary)
+        }
+    }
+}
+
+/// 卸载确认面板：列出会被删除的每一项，确认后执行干净卸载
+struct UninstallSheet: View {
+    let app: InstalledApp
+    @ObservedObject var engine: UpdateEngine
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var items: [UninstallItem] = []
+    /// 离屏渲染时直接注入计划，避免依赖 onAppear
+    var initialItems: [UninstallItem] = []
+    @State private var running = false
+    @State private var status = ""
+    @State private var report: UninstallReport?
+
+    private var adminCount: Int { items.filter(\.needsAdmin).count }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Divider()
+            if let report {
+                resultView(report)
+            } else {
+                planView
+            }
+            Divider()
+            footer
+        }
+        .frame(width: 680, height: 580)
+        .onAppear {
+            if items.isEmpty {
+                items = initialItems.isEmpty ? Uninstaller.plan(for: app) : initialItems
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 14) {
+            Image(nsImage: app.icon)
+                .resizable()
+                .frame(width: 48, height: 48)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(report == nil ? "卸载「\(app.name)」" : "「\(app.name)」已卸载")
+                    .font(.system(size: 17.5, weight: .semibold))
+                Text(report == nil
+                     ? "将删除应用本体、应用数据、缓存、偏好设置、容器与后台项"
+                     : "残留已清理")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+    }
+
+    private var planView: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(items) { item in
+                        HStack(alignment: .firstTextBaseline, spacing: 11) {
+                            Image(systemName: item.needsAdmin ? "lock.shield" : "doc")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 20)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.label)
+                                    .font(.system(size: 13.5, weight: .medium))
+                                Text(item.path)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .textSelection(.enabled)
+                            }
+                            Spacer(minLength: 8)
+                            if item.needsAdmin {
+                                Text("需管理员")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 9)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+        }
+    }
+
+    private func resultView(_ report: UninstallReport) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: report.succeeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(report.succeeded ? Color.green : Color.orange)
+                        Text("已删除 \(report.removed.count) 项\(report.failed.isEmpty ? "" : "，\(report.failed.count) 项未完成")")
+                            .font(.system(size: 14, weight: .medium))
+                    }
+                    if !report.failed.isEmpty {
+                        VStack(alignment: .leading, spacing: 5) {
+                            ForEach(report.failed, id: \.self) { line in
+                                Text(line)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                    ForEach(report.notes, id: \.self) { note in
+                        Text(note)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            if running {
+                ProgressView()
+                    .controlSize(.small)
+                Text(status)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else if report == nil {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("共 \(items.count) 项 · 删除后无法恢复")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                    if adminCount > 0 {
+                        Text("其中 \(adminCount) 项系统级残留需输入一次管理员密码")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            if report != nil {
+                Button("完成") { dismiss() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .keyboardShortcut(.defaultAction)
+            } else {
+                Button("取消") { dismiss() }
+                    .controlSize(.large)
+                    .disabled(running)
+                Button("卸载") { start() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .controlSize(.large)
+                    .disabled(running || items.isEmpty)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+    }
+
+    private func start() {
+        guard !running else { return }
+        running = true
+        status = "准备卸载…"
+        Task {
+            let result = await Uninstaller.uninstall(app: app, items: items) { line in
+                Task { @MainActor in status = line }
+            }
+            await MainActor.run {
+                report = result
+                running = false
+                engine.forget(app: app)
+            }
         }
     }
 }

@@ -65,6 +65,15 @@ final class UpdateEngine: ObservableObject {
         appendLog("已恢复检查：\(name)")
     }
 
+    /// 卸载完成后把它从列表里摘掉
+    func forget(app: InstalledApp) {
+        allApps.removeAll { $0.id == app.id }
+        updates.removeAll { $0.app.id == app.id }
+        installs.removeValue(forKey: app.id)
+        ignoredApps.removeValue(forKey: app.bundleId)
+        appendLog("已卸载：\(app.name)")
+    }
+
     /// 供 UI 展示「已忽略的 App」列表
     var ignoredAppNames: [(id: String, name: String)] {
         ignoredApps.map { (id: $0.key, name: $0.value) }
