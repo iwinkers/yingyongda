@@ -167,14 +167,14 @@ struct MainWindow: View {
             }
         }
         .listStyle(.sidebar)
-        .contentMargins(.top, 14, for: .scrollContent)
+        .contentMargins(.top, 2, for: .scrollContent)
         .navigationSplitViewColumnWidth(min: 210, ideal: 232, max: 290)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 appHeader
                 searchField
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 8)
             }
         }
     }
