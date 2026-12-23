@@ -37,6 +37,9 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
 struct MainWindow: View {
     @ObservedObject var engine: UpdateEngine
     @State private var filter: FilterKind = MainWindow.initialFilter
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    /// 侧边栏顺序（可拖动调整，持久化到 UserDefaults）
+    @AppStorage("sidebarOrder") private var sidebarOrder = "updates,latest,uninstall,startup"
 
     /// 离屏渲染 / 调试时可用 `--filter uninstall` 指定打开的分组
     static var initialFilter: FilterKind {
@@ -95,12 +98,17 @@ struct MainWindow: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebar
         } detail: {
             detailView
         }
         .navigationSplitViewStyle(.balanced)
+        .onReceive(NotificationCenter.default.publisher(for: .radarToggleSidebar)) { _ in
+            withAnimation(.easeInOut(duration: 0.18)) {
+                columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+            }
+        }
         .frame(minWidth: 900, minHeight: 580)
         .onAppear {
             if bgItems.isEmpty { reloadBackgroundItems() }
@@ -133,10 +141,14 @@ struct MainWindow: View {
 
     private var sidebar: some View {
         List(selection: $filter) {
-            sideRow(.updates)
-            sideRow(.latest)
-            sideRow(.uninstall)
-            sideRow(.startup)
+            ForEach(orderedKinds, id: \.self) { kind in
+                sideRow(kind)
+            }
+            .onMove { source, destination in
+                var arr = orderedKinds
+                arr.move(fromOffsets: source, toOffset: destination)
+                sidebarOrder = arr.map(\.rawValue).joined(separator: ",")
+            }
         }
         .listStyle(.sidebar)
         .contentMargins(.top, 14, for: .scrollContent)
@@ -149,6 +161,13 @@ struct MainWindow: View {
                     .padding(.bottom, 14)
             }
         }
+    }
+
+    private var orderedKinds: [FilterKind] {
+        let saved = sidebarOrder.split(separator: ",")
+            .compactMap { FilterKind(rawValue: String($0)) }
+        let missing = FilterKind.allCases.filter { !saved.contains($0) }
+        return saved + missing
     }
 
     @ViewBuilder

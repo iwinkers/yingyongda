@@ -123,6 +123,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func resetSidebarOrderFromMenu(_ sender: Any?) {
+        UserDefaults.standard.set("updates,latest,uninstall,startup", forKey: "sidebarOrder")
+    }
+
+    @objc private func toggleSidebarFromMenu(_ sender: Any?) {
+        NotificationCenter.default.post(name: .radarToggleSidebar, object: nil)
+    }
+
     /// 只保留必需的应用菜单（无「设置…」），窗口菜单提供关闭
     private func installAppMenu() {
         let mainMenu = NSMenu()
@@ -138,6 +146,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "退出应用搭", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
+
+        let viewMenuItem = NSMenuItem()
+        mainMenu.addItem(viewMenuItem)
+        let viewMenu = NSMenu(title: "显示")
+        let toggleSidebar = NSMenuItem(title: "隐藏/显示侧边栏",
+                                       action: #selector(toggleSidebarFromMenu(_:)),
+                                       keyEquivalent: "s")
+        toggleSidebar.keyEquivalentModifierMask = [.command, .control]
+        toggleSidebar.target = self
+        viewMenu.addItem(toggleSidebar)
+        let resetOrder = NSMenuItem(title: "侧边栏恢复默认顺序",
+                                    action: #selector(resetSidebarOrderFromMenu(_:)),
+                                    keyEquivalent: "")
+        resetOrder.target = self
+        viewMenu.addItem(resetOrder)
+        viewMenuItem.submenu = viewMenu
 
         let windowMenuItem = NSMenuItem()
         mainMenu.addItem(windowMenuItem)
@@ -197,4 +221,5 @@ struct AppIconView: View {
 
 extension Notification.Name {
     static let radarShowLogs = Notification.Name("radarShowLogs")
+    static let radarToggleSidebar = Notification.Name("radarToggleSidebar")
 }
