@@ -113,22 +113,19 @@ struct MainWindow: View {
 
     private var sidebar: some View {
         List(selection: $filter) {
-            Section {
-                sideRow(.updates)
-                sideRow(.auto)
-            }
-            Section {
-                sideRow(.store)
-                sideRow(.brew)
-                sideRow(.direct)
-            }
-            Section {
-                sideRow(.latest)
-            }
+            groupHeader("更新")
+            sideRow(.updates)
+            sideRow(.auto)
+            groupHeader("更新来源")
+            sideRow(.store)
+            sideRow(.brew)
+            sideRow(.direct)
+            groupHeader("状态")
+            sideRow(.latest)
         }
         .listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(min: 200, ideal: 210, max: 260)
-        .safeAreaInset(edge: .bottom, spacing: 0) { versionFooter }
+        .navigationSplitViewColumnWidth(min: 210, ideal: 232, max: 290)
+        .safeAreaInset(edge: .top, spacing: 0) { appHeader }
     }
 
     @ViewBuilder
@@ -153,35 +150,40 @@ struct MainWindow: View {
         }
     }
 
+    private func groupHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.top, 12)
+            .padding(.bottom, 1)
+            .listRowSeparator(.hidden)
+            .selectionDisabled()
+    }
+
     private func sideLabel(_ kind: FilterKind) -> some View {
         Label {
             Text(kind.title)
+                .font(.system(size: 13.5))
         } icon: {
             Image(systemName: kind.icon)
+                .font(.system(size: 13.5))
                 .foregroundStyle(Color.accentColor)
         }
+        .padding(.vertical, 3)
     }
 
-    private var versionFooter: some View {
+    private var appHeader: some View {
         HStack(spacing: 8) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
-                .frame(width: 22, height: 22)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("应用搭")
-                    .font(.system(size: 11.5, weight: .medium))
-                Text("版本 \(appVersion)")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-            }
+                .frame(width: 26, height: 26)
+            Text("应用搭")
+                .font(.system(size: 15, weight: .semibold))
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
-        .padding(.bottom, 10)
-    }
-
-    private var appVersion: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
+        .padding(.top, 10)
+        .padding(.bottom, 6)
     }
 
     // MARK: - 详情
@@ -325,7 +327,7 @@ struct AppRowView: View {
                     .padding(.top, 5)
             }
         }
-        .padding(.vertical, 9)
+        .padding(.vertical, 11)
         .contentShape(Rectangle())
         .contextMenu {
             if let notes = row.update?.releaseNotes, !notes.isEmpty {
