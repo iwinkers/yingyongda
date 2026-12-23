@@ -30,18 +30,17 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
 
     var icon: String {
         switch self {
-        case .updates: return "arrow.down.circle.fill"
-        case .auto: return "bolt.fill"
-        case .store: return "bag.fill"
-        case .brew: return "cup.and.saucer.fill"
+        case .updates: return "arrow.down.circle"
+        case .auto: return "bolt"
+        case .store: return "bag"
+        case .brew: return "cup.and.saucer"
         case .direct: return "globe"
-        case .latest: return "checkmark.seal.fill"
+        case .latest: return "checkmark.seal"
         }
     }
 }
 
 struct MainWindow: View {
-    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var engine: UpdateEngine
     @State private var filter: FilterKind = .updates
     @State private var showLogs = false
@@ -98,13 +97,10 @@ struct MainWindow: View {
             sidebar
         } detail: {
             detailView
-                .navigationTitle(current.title)
-                .navigationSubtitle(subtitle)
         }
         .navigationSplitViewStyle(.balanced)
         .searchable(text: $engine.searchText, placement: .sidebar, prompt: "搜索应用")
-        .frame(minWidth: 900, minHeight: 600)
-        .background(colorScheme == .dark ? Color(white: 0.16) : Color(white: 0.98))
+        .frame(minWidth: 900, minHeight: 580)
         .onReceive(NotificationCenter.default.publisher(for: .radarShowLogs)) { _ in
             showLogs = true
         }
@@ -131,8 +127,8 @@ struct MainWindow: View {
             }
         }
         .listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(min: 200, ideal: 214, max: 260)
-        .safeAreaInset(edge: .bottom, spacing: 0) { accountFooter }
+        .navigationSplitViewColumnWidth(min: 200, ideal: 210, max: 260)
+        .safeAreaInset(edge: .bottom, spacing: 0) { versionFooter }
     }
 
     @ViewBuilder
@@ -140,11 +136,11 @@ struct MainWindow: View {
         let n = count(kind)
         Group {
             if n > 0 {
-                Label(kind.title, systemImage: kind.icon)
+                sideLabel(kind)
                     .badge(n)
                     .tag(kind)
             } else {
-                Label(kind.title, systemImage: kind.icon)
+                sideLabel(kind)
                     .tag(kind)
             }
         }
@@ -157,24 +153,31 @@ struct MainWindow: View {
         }
     }
 
-    private var accountFooter: some View {
+    private func sideLabel(_ kind: FilterKind) -> some View {
+        Label {
+            Text(kind.title)
+        } icon: {
+            Image(systemName: kind.icon)
+                .foregroundStyle(Color.accentColor)
+        }
+    }
+
+    private var versionFooter: some View {
         HStack(spacing: 8) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
-                .frame(width: 26, height: 26)
-                .clipShape(Circle())
-            VStack(alignment: .leading, spacing: 0) {
+                .frame(width: 22, height: 22)
+            VStack(alignment: .leading, spacing: 1) {
                 Text("应用搭")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                 Text("版本 \(appVersion)")
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.bar)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 10)
     }
 
     private var appVersion: String {
@@ -185,6 +188,8 @@ struct MainWindow: View {
 
     private var detailView: some View {
         content
+            .navigationTitle(current.title)
+            .navigationSubtitle(subtitle)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if engine.phase.isRunning {
@@ -192,7 +197,7 @@ struct MainWindow: View {
                             ProgressView()
                                 .controlSize(.small)
                             Text(engine.activity)
-                                .font(.system(size: 11))
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -207,10 +212,11 @@ struct MainWindow: View {
                         Button {
                             Task { await engine.installAll() }
                         } label: {
-                            Label("全部更新", systemImage: "arrow.down.circle.fill")
+                            Label("全部更新", systemImage: "arrow.down.circle")
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(engine.autoInstallableCount == 0 || engine.installs.values.contains { !$0.finished })
+                        .disabled(engine.autoInstallableCount == 0
+                                  || engine.installs.values.contains { !$0.finished })
                         .help("安装所有可自动更新的应用")
                     }
                 }
@@ -251,140 +257,131 @@ struct MainWindow: View {
                 }
             }
             .listStyle(.inset)
+            .scrollContentBackground(.hidden)
         }
     }
 
+    @ViewBuilder
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: engine.updates.isEmpty ? "checkmark.seal.fill" : "line.3.horizontal.decrease.circle")
-                .font(.system(size: 40, weight: .light))
-                .foregroundStyle(engine.updates.isEmpty ? Color.green : Color.secondary)
-            Text(engine.updates.isEmpty ? "全部应用都是最新版本" : "这个筛选下没有应用")
-                .font(.system(size: 14, weight: .medium))
-            if let last = engine.lastCheck {
-                Text("检查于 \(last.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+        if engine.updates.isEmpty {
+            ContentUnavailableView {
+                Label("全部应用都是最新版本", systemImage: "checkmark.seal")
+            } description: {
+                if let last = engine.lastCheck {
+                    Text("检查于 \(last.formatted(date: .abbreviated, time: .shortened))")
+                }
+            }
+        } else {
+            ContentUnavailableView {
+                Label("这个筛选下没有应用", systemImage: "line.3.horizontal.decrease.circle")
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-
 }
 
 struct AppRowView: View {
     let row: RowModel
     @ObservedObject var engine: UpdateEngine
+    @State private var notesExpanded = false
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-        HStack(spacing: 14) {
-            Image(nsImage: row.app.icon)
-                .resizable()
-                .frame(width: 40, height: 40)
-                .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 7) {
-                    Text(row.app.name)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                    if let update = row.update {
-                        ChannelBadge(channel: update.channel)
-                    }
-                }
-                Text(row.app.bundleId)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if let update = row.update {
-                HStack(spacing: 7) {
-                    Text(row.app.version)
-                        .foregroundStyle(.secondary)
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.quaternary)
-                    Text(update.latestVersion)
-                        .foregroundStyle(.primary)
-                        .fontWeight(.semibold)
-                }
-                .font(.system(size: 12, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(minWidth: 196, alignment: .trailing)
-            } else {
-                Text(row.app.version)
-                    .font(.system(size: 12, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .frame(minWidth: 196, alignment: .trailing)
-            }
-
-            actionArea
-                .frame(width: 158, alignment: .trailing)
-        }
-
-            if let notes = row.update?.releaseNotes, !notes.isEmpty {
-                notesBlock(notes)
-                    .padding(.leading, 54)
-                    .padding(.trailing, 6)
-                    .padding(.top, 6)
-            }
-        }
-        .padding(.vertical, 6)
-        .contextMenu {
-            if row.update?.channel == .appStore {
-                Button("不再检查 App Store 更新") {
-                    engine.skipAppStore = true
-                }
-                Divider()
-            }
-            Button("不再检查「\(row.app.name)」") {
-                engine.ignore(app: row.app)
-            }
+    private var channelTitle: String {
+        guard let update = row.update else { return "已是最新版本" }
+        switch update.channel {
+        case .appStore: return "App Store"
+        case .homebrew: return "Homebrew"
+        case .sparkle: return "官网直更"
+        case .manual: return "需手动更新"
         }
     }
 
-    @State private var notesExpanded = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                Image(nsImage: row.app.icon)
+                    .resizable()
+                    .frame(width: 38, height: 38)
 
-    private func notesBlock(_ notes: String) -> some View {
-        let raw = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        let text = raw.replacingOccurrences(of: "[\\n\\u{2028}]{2,}", with: "\n", options: .regularExpression)
-        let needsMore = text.count > 90 || text.contains("\n")
-        return VStack(alignment: .trailing, spacing: 2) {
-            Text(text)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .lineLimit(notesExpanded ? nil : 3)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    guard needsMore else { return }
-                    withAnimation(.easeInOut(duration: 0.15)) { notesExpanded.toggle() }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(row.app.name)
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+                    Text(channelTitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-            if needsMore {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.15)) { notesExpanded.toggle() }
-                } label: {
-                    Text(notesExpanded ? "收起" : "更多")
-                        .font(.system(size: 11))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 3)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityLabel(notesExpanded ? "收起更新日志" : "展开更新日志")
+
+                Spacer(minLength: 16)
+
+                versionText
+
+                actionArea
+                    .frame(width: 152, alignment: .trailing)
+            }
+
+            if let notes = row.update?.releaseNotes, !notes.isEmpty, notesExpanded {
+                notesBlock(notes)
+                    .padding(.leading, 46)
+                    .padding(.top, 5)
             }
         }
-        .accessibilityElement(children: .contain)
+        .padding(.vertical, 9)
+        .contentShape(Rectangle())
+        .contextMenu {
+            if let notes = row.update?.releaseNotes, !notes.isEmpty {
+                Button(notesExpanded ? "收起更新说明" : "查看更新说明") {
+                    withAnimation(.easeInOut(duration: 0.15)) { notesExpanded.toggle() }
+                }
+                Divider()
+            }
+            if let page = row.update?.pageURL, let url = URL(string: page) {
+                Button("打开官网页面") { NSWorkspace.shared.open(url) }
+                Divider()
+            }
+            if row.update?.channel == .appStore {
+                Button("不再检查 App Store 更新") { engine.skipAppStore = true }
+                Divider()
+            }
+            Button("不再检查「\(row.app.name)」") { engine.ignore(app: row.app) }
+        }
+    }
+
+    @ViewBuilder
+    private var versionText: some View {
+        if let update = row.update {
+            HStack(spacing: 6) {
+                Text(row.app.version)
+                    .foregroundStyle(.secondary)
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.quaternary)
+                Text(update.latestVersion)
+                    .fontWeight(.medium)
+            }
+            .font(.system(size: 12.5))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(minWidth: 180, alignment: .trailing)
+        } else {
+            Text(row.app.version)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .frame(minWidth: 180, alignment: .trailing)
+        }
+    }
+
+    private func notesBlock(_ notes: String) -> some View {
+        let text = notes
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "[\\n\\u{2028}]{2,}", with: "\n", options: .regularExpression)
+        return Text(text)
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+            .lineLimit(6)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
     }
 
     @ViewBuilder
@@ -392,10 +389,10 @@ struct AppRowView: View {
         if let update = row.update {
             if let state = engine.installs[update.id] {
                 if !state.finished {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 7) {
                         ProgressView(value: state.fraction ?? 0)
                             .progressViewStyle(.linear)
-                            .frame(width: 62)
+                            .frame(width: 60)
                         Text(state.phase)
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
@@ -406,11 +403,7 @@ struct AppRowView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 11))
                             .foregroundStyle(.orange)
-                        Text(state.message ?? "失败")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .help(state.message ?? "")
+                            .help(state.message)
                         Button("重试") {
                             engine.installs[update.id] = nil
                             Task { await engine.install(update) }
@@ -430,62 +423,32 @@ struct AppRowView: View {
                     }
                 }
             } else if update.channel == .appStore, update.storeID != nil {
-                Button {
+                Button("前往商店") {
                     Installer.openAppStoreUpdates()
-                } label: {
-                    Label("去商店更新", systemImage: "arrow.up.forward.app")
-                        .font(.system(size: 11.5, weight: .medium))
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.regular)
+                .controlSize(.small)
                 .help(update.note ?? "打开 App Store 更新列表")
             } else if update.canAutoInstall {
-                HStack(spacing: 8) {
-                    if let page = update.pageURL, let url = URL(string: page) {
-                        Button {
-                            NSWorkspace.shared.open(url)
-                        } label: {
-                            Image(systemName: "safari")
-                                .font(.system(size: 11))
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .help("打开官网")
-                    }
-                    Button {
-                        Task { await engine.install(update) }
-                    } label: {
-                        Text("更新")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .frame(width: 34)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.regular)
+                Button("更新") {
+                    Task { await engine.install(update) }
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
             } else {
-                HStack(spacing: 8) {
-                    Text("需手动")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                        .help(update.note ?? "")
+                Button("下载页") {
                     if let page = update.pageURL, let url = URL(string: page) {
-                        Button("下载页") {
-                            NSWorkspace.shared.open(url)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.regular)
-                        .font(.system(size: 11.5))
+                        NSWorkspace.shared.open(url)
                     }
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(update.note ?? "打开下载页面")
             }
         } else {
-            HStack(spacing: 5) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 10, weight: .semibold))
-                Text("最新")
-                    .font(.system(size: 11.5))
-            }
-            .foregroundStyle(.tertiary)
+            Text("最新")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.tertiary)
         }
     }
 }
@@ -499,7 +462,7 @@ struct LogSheet: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("更新日志")
-                        .font(.system(size: 19, weight: .bold))
+                        .font(.system(size: 17, weight: .semibold))
                     Text("\(logs.count) 条记录")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
@@ -510,7 +473,7 @@ struct LogSheet: View {
             }
             .padding(.horizontal, 20)
             .padding(.top, 18)
-            .padding(.bottom, 14)
+            .padding(.bottom, 12)
 
             ScrollViewReader { proxy in
                 ScrollView {
@@ -524,10 +487,6 @@ struct LogSheet: View {
                         }
                     }
                     .padding(14)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.primary.opacity(0.04))
-                    )
                     .padding(.horizontal, 16)
                     .padding(.bottom, 16)
                 }
@@ -536,7 +495,6 @@ struct LogSheet: View {
                 }
             }
         }
-        .frame(width: 740, height: 460)
-        .background(.regularMaterial)
+        .frame(width: 760, height: 480)
     }
 }

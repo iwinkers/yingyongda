@@ -42,8 +42,10 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         let hosting = NSHostingController(rootView: MainWindow(engine: engine))
         let w = NSWindow(contentViewController: hosting)
         w.title = "应用搭"
-        w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        w.titlebarAppearsTransparent = false
+        w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        w.titleVisibility = .visible
+        w.titlebarAppearsTransparent = true
+        w.toolbarStyle = .unified
         w.setContentSize(NSSize(width: 1040, height: 700))
         w.minSize = NSSize(width: 920, height: 580)
         w.center()

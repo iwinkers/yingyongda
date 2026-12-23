@@ -35,6 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in await PanelPreview.render(to: out) }
             return
         }
+        if let idx = args.firstIndex(of: "--render-window"), idx + 1 < args.count {
+            let out = args[idx + 1]
+            Task { @MainActor in await PanelPreview.renderWindow(to: out) }
+            return
+        }
 
         installAppMenu()
 

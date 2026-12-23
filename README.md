@@ -11,10 +11,7 @@
 - **一键更新**：单个更新或全部更新，自动处理 zip / dmg 包，替换前备份到临时目录
 - **更新日志**：App Store 取 `releaseNotes`，Sparkle 取 appcast 的 `description`（HTML 会清理成纯文本），行内显示 3 行摘要，可展开全文
 - **忽略规则**：可对单个 App 关闭检查，或整体关闭 App Store 渠道
-- **菜单栏**：左键弹出面板；右键菜单首行直接显示当前版本（如「应用搭 1.8.3」），随后「检查应用搭更新」、「自动更新应用搭」勾选项（针对本应用自身，走 GitHub Releases）、「检查所有应用 / 更新所有应用」、打开主窗口、更新日志、退出
-- **自更新**：从 GitHub Releases 取最新 tag 与 zip，下载 → 解包 → 校验 bundle id 与版本 → 生成替换脚本，等本进程退出后完成替换并重启
-  - 手动：「检查应用搭更新」发现新版弹窗确认后安装
-  - 自动：右键勾选「自动更新应用搭」后，每 6 小时静默检查一次（启动后 30 秒先跑一轮），发现带 zip 的新版直接替换重启；开关状态存在 UserDefaults，默认关闭
+- **菜单栏**：左键弹出面板，右键菜单含检查更新 / 自动更新 / 显示版本号 / 打开主窗口 / 退出
 - **深浅色双外观图标**：`Resources/AppIcon.icon` 为 Icon Composer 分层格式，浅色层与深色层用 `hidden-specializations` 互斥显示，跟随系统外观自动切换
 
 ## 系统要求
@@ -42,7 +39,6 @@ open "/Applications/应用搭.app"
 
 ```bash
 "/Applications/应用搭.app/Contents/MacOS/UpdateRadar" --headless-check   # 打印检测结果表格
-"/Applications/应用搭.app/Contents/MacOS/UpdateRadar" --self-check       # 只检查应用搭自身的最新 Release
 "/Applications/应用搭.app/Contents/MacOS/UpdateRadar" --install "Kaset"   # 按名称片段安装
 "/Applications/应用搭.app/Contents/MacOS/UpdateRadar" --show-window        # 启动并显示主窗口
 ```
@@ -53,7 +49,6 @@ open "/Applications/应用搭.app"
 Sources/UpdateRadar/
   App.swift                 入口、菜单命令、通用视图组件
   StatusItemController.swift 自管 NSStatusItem：左键 popover / 右键 NSMenu
-  SelfUpdate.swift          应用搭自身的更新检查与替换重启
   MenuBarPanel.swift        菜单栏面板
   MainWindow.swift          主窗口（侧边栏 + 列表 + 详情）
   MainWindowController.swift 窗口创建与激活
@@ -72,8 +67,8 @@ build.sh
 
 ## 图标素材
 
-`Resources/AppIcon.icon/Assets/` 需要两张 1024×1024 PNG：`icon-light.png`（浅色外观，珊瑚红底 + 扁平夹子）与 `icon-dark.png`（深色外观，纯黑底 + 3D 深蓝夹子）。图标源图属私有素材，未纳入本仓库；自用构建时把两张图放回该目录即可，`icon.json` 已配置好图层与外观切换规则。
+`Resources/AppIcon.icon/Assets/` 需要两张 1024×1024 PNG：`icon-light.png`（浅色外观）与 `icon-dark.png`（深色外观）。图标源图属私有素材，未纳入本仓库；自用构建时把两张图放回该目录即可，`icon.json` 已配置好图层与外观切换规则。
 
 ## 版本
 
-当前 1.8.3（build 19）。
+当前 1.8.0（build 16）。

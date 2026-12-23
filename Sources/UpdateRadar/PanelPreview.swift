@@ -26,4 +26,40 @@ enum PanelPreview {
         }
         NSApp.terminate(nil)
     }
+
+    /// 调试用：把主窗口离屏渲染成 PNG
+    /// 用法：UpdateRadar --render-window /tmp/window.png
+    @MainActor
+    static func renderWindow(to path: String) async {
+        let engine = UpdateEngine()
+        await engine.checkAll()
+
+        let w = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1040, height: 700),
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        w.contentViewController = NSHostingController(rootView: MainWindow(engine: engine))
+        w.titleVisibility = .hidden
+        w.titlebarAppearsTransparent = true
+        w.setFrameOrigin(NSPoint(x: 4000, y: 4000))
+        w.orderFront(nil)
+
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+
+        guard let view = w.contentView,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            print("render failed: no content view")
+            NSApp.terminate(nil)
+            return
+        }
+        view.layoutSubtreeIfNeeded()
+        view.cacheDisplay(in: view.bounds, to: rep)
+        if let data = rep.representation(using: .png, properties: [:]) {
+            try? data.write(to: URL(fileURLWithPath: path))
+            print("rendered \(Int(view.bounds.width))x\(Int(view.bounds.height)) -> \(path)")
+        }
+        NSApp.terminate(nil)
+    }
 }
