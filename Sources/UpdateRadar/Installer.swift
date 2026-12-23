@@ -9,6 +9,7 @@ enum InstallError: LocalizedError {
     case bundleMismatch(String)
     case backupFailed(String)
     case replaceFailed(String)
+    case cancelled
 
     var errorDescription: String? {
         switch self {
@@ -18,6 +19,7 @@ enum InstallError: LocalizedError {
         case .bundleMismatch(let m): return "安装包校验不通过：\(m)"
         case .backupFailed(let m): return "备份原应用失败：\(m)"
         case .replaceFailed(let m): return "替换应用失败：\(m)"
+        case .cancelled: return "已取消"
         }
     }
 }
@@ -130,7 +132,43 @@ enum Installer {
 
     /// 用系统 curl 下载：对国内访问 GitHub 这类慢链路比 URLSession 稳定得多
 enum CurlDownloader {
-    static func download(url: URL, to dest: URL, progress: @escaping (Double) -> Void) async -> (ok: Bool, message: String) {
+    /// 每个安装任务（用 app.id 作 key）当前在跑的 curl 进程，用于支持取消
+    private static var active: [String: Process] = [:]
+    private static var cancelledTags: Set<String> = []
+    private static let lock = NSLock()
+
+    static func cancel(tag: String) {
+        lock.lock()
+        cancelledTags.insert(tag)
+        let process = active[tag]
+        lock.unlock()
+        process?.terminate()
+    }
+
+    /// 新一轮安装开始时清掉上一次的取消标记，否则会立刻被当成"已取消"
+    static func reset(_ tag: String) {
+        lock.lock(); cancelledTags.remove(tag); lock.unlock()
+    }
+
+    static func isCancelled(_ tag: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return cancelledTags.contains(tag)
+    }
+
+    private static func begin(tag: String, process: Process) {
+        lock.lock()
+        cancelledTags.remove(tag)
+        active[tag] = process
+        lock.unlock()
+    }
+
+    private static func end(tag: String) {
+        lock.lock()
+        active.removeValue(forKey: tag)
+        lock.unlock()
+    }
+
+    static func download(url: URL, to dest: URL, tag: String, progress: @escaping (Double) -> Void) async -> (ok: Bool, message: String) {
         try? FileManager.default.removeItem(at: dest)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
@@ -139,6 +177,8 @@ enum CurlDownloader {
             "--retry", "3", "--retry-delay", "2",
             "--connect-timeout", "60",
             "--max-time", "2700",
+            // 不少官网下载服务器（如哔哩哔哩 dl.hdslb.com）会直接拒绝空 UA 的请求，返回 403
+            "-A", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
             "-o", dest.path,
             url.absoluteString
         ]
@@ -150,17 +190,26 @@ enum CurlDownloader {
         } catch {
             return (false, error.localizedDescription)
         }
+        begin(tag: tag, process: process)
 
         let total = await headContentLength(url: url)
         while process.isRunning {
             try? await Task.sleep(nanoseconds: 400_000_000)
+            if isCancelled(tag) { break }
             if let total, total > 0,
                let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path),
                let size = attrs[.size] as? Int64 {
                 progress(min(0.99, Double(size) / Double(total)))
             }
         }
+        if process.isRunning, isCancelled(tag) { process.terminate() }
         process.waitUntilExit()
+        end(tag: tag)
+
+        if isCancelled(tag) { return (false, "已取消") }
+
+        let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int64) ?? 0
+        InstallLog.write("下载 \(url.lastPathComponent) exit=\(process.terminationStatus) size=\(size)")
 
         let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
         let message = String(data: errData, encoding: .utf8) ?? ""
@@ -186,6 +235,43 @@ enum CurlDownloader {
 
 /// 通过官方安装包直链（dmg / zip）下载并替换安装
     /// 清理上次异常退出遗留的磁盘映像挂载（Homebrew dmg / 本应用 mnt），否则 attach 会报「资源忙」
+    /// 清理历史安装残留（上次异常退出/被强杀留下的下载包与解包目录），
+    /// 正常结束时 installArchive 自己会删，这里只兜底启动时清理一次
+    static func cleanStaleWorkDirs() {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: nil) else { return }
+        var freed: Int64 = 0
+        for item in items where item.lastPathComponent.hasPrefix("UpdateRadar-") {
+            let size = directorySize(item)
+            runSync("/usr/bin/hdiutil", ["detach", item.appendingPathComponent("mnt").path, "-force"])
+            try? fm.removeItem(at: item)
+            freed += size
+        }
+        if freed > 0 {
+            InstallLog.write("启动清理安装残留 \(ByteCountFormatter.string(fromByteCount: freed, countStyle: .file))")
+        }
+    }
+
+    private static func runSync(_ path: String, _ args: [String]) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+        p.waitUntilExit()
+    }
+
+    private static func directorySize(_ url: URL) -> Int64 {
+        let fm = FileManager.default
+        guard let en = fm.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
+        var total: Int64 = 0
+        for case let f as URL in en {
+            if let s = try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize { total += Int64(s) }
+        }
+        return total
+    }
+
     static func detachStaleMounts() async {
         let r = await Shell.run("/usr/bin/hdiutil", ["info"])
         var devices: Set<String> = []
@@ -241,13 +327,15 @@ enum CurlDownloader {
         report("正在下载 \(expectedVersion)…", 0)
         var lastError: String?
         for attempt in 1...3 {
-            let result = await CurlDownloader.download(url: url, to: archive) { p in
+            if CurlDownloader.isCancelled(app.id) { throw InstallError.cancelled }
+            let result = await CurlDownloader.download(url: url, to: archive, tag: app.id) { p in
                 report("正在下载 \(expectedVersion)…", p)
             }
             if result.ok {
                 lastError = nil
                 break
             }
+            if CurlDownloader.isCancelled(app.id) { throw InstallError.cancelled }
             lastError = result.message
             if attempt < 3 {
                 report("下载中断，正在重试（\(attempt + 1)/3）…", nil)
@@ -257,6 +345,7 @@ enum CurlDownloader {
         if let lastError {
             throw InstallError.downloadFailed(lastError)
         }
+        if CurlDownloader.isCancelled(app.id) { throw InstallError.cancelled }
 
         // 校验下载完整性
         if let sha = expectedSHA256, !sha.isEmpty, sha.count == 64 {
@@ -268,6 +357,7 @@ enum CurlDownloader {
         }
 
         // 2. 解包
+        if CurlDownloader.isCancelled(app.id) { throw InstallError.cancelled }
         report("正在解包…", nil)
         let unpackDir = work.appendingPathComponent("unpacked", isDirectory: true)
         try fm.createDirectory(at: unpackDir, withIntermediateDirectories: true)

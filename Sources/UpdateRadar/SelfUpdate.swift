@@ -124,7 +124,7 @@ enum SelfUpdate {
 
         let archive = work.appendingPathComponent("payload.zip")
         report("正在下载 \(info.version)…")
-        let downloaded = await Installer.CurlDownloader.download(url: url, to: archive) { _ in }
+        let downloaded = await Installer.CurlDownloader.download(url: url, to: archive, tag: "selfupdate") { _ in }
         guard downloaded.ok else {
             throw SelfInstallError.unpackFailed(downloaded.message.isEmpty ? "下载失败" : downloaded.message)
         }

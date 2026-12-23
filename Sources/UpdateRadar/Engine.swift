@@ -35,6 +35,7 @@ final class UpdateEngine: ObservableObject {
     private var hasLoadedMAS = false
 
     init() {
+        Installer.cleanStaleWorkDirs()
         restoreCache()
     }
 
@@ -339,9 +340,23 @@ final class UpdateEngine: ObservableObject {
 
     // MARK: - 安装
 
+    /// 正在被用户取消的安装任务
+    private var cancelledIds: Set<String> = []
+
+    /// 取消一个正在下载/安装的任务：中断 curl、清掉状态回到「更新」按钮
+    func cancel(_ update: AppUpdate) {
+        guard let state = installs[update.id], !state.finished else { return }
+        cancelledIds.insert(update.id)
+        Installer.CurlDownloader.cancel(tag: update.app.id)
+        installs[update.id]?.phase = "正在取消…"
+        appendLog("⏹ \(update.app.name) 正在取消…")
+        InstallLog.write("⏹ 用户取消了 \(update.app.name) 的下载")
+    }
+
     func install(_ update: AppUpdate) async {
         if let state = installs[update.id], !state.finished { return }
 
+        Installer.CurlDownloader.reset(update.app.id)
         installs[update.id] = InstallState(id: update.id, phase: "准备中…", fraction: nil)
         appendLog("▶︎ 开始更新 \(update.app.name)：\(update.app.version) → \(update.latestVersion)")
         InstallLog.trimIfNeeded()
@@ -365,6 +380,14 @@ final class UpdateEngine: ObservableObject {
                 return
             }
         } catch {
+            var wasCancelled = cancelledIds.remove(update.id) != nil
+            if let e = error as? InstallError, case .cancelled = e { wasCancelled = true }
+            if wasCancelled {
+                installs[update.id] = nil
+                appendLog("⏹ 已取消 \(update.app.name) 的更新")
+                InstallLog.write("⏹ 已取消 \(update.app.name) 的更新，未做任何改动")
+                return
+            }
             installs[update.id]?.failed = true
             installs[update.id]?.finished = true
             installs[update.id]?.phase = "失败"
@@ -381,8 +404,15 @@ final class UpdateEngine: ObservableObject {
         }
 
         // 成功后核对本地版本，必须是真装上了才算成功
+        if cancelledIds.remove(update.id) != nil {
+            installs[update.id] = nil
+            appendLog("⏹ 已取消 \(update.app.name) 的更新")
+            InstallLog.write("⏹ 已取消 \(update.app.name) 的更新")
+            return
+        }
         let newVersion = Installer.readVersion(update.app.path) ?? update.latestVersion
-        let upgraded = compareVersions(local: newVersion, remote: update.latestVersion) == .newer
+        // 只要本地版本达到目标（相等也算成功），就算装上了；只有仍低于目标才算失败
+        let upgraded = compareVersions(local: newVersion, remote: update.latestVersion) != .older
         if !upgraded {
             installs[update.id]?.finished = true
             installs[update.id]?.failed = true

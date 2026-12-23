@@ -560,7 +560,7 @@ struct AppRowView: View {
                 versionText
 
                 actionArea
-                    .frame(width: 168, alignment: .trailing)
+                    .frame(width: 236, alignment: .trailing)
             }
 
             if let notes = row.update?.releaseNotes, !notes.isEmpty, notesExpanded {
@@ -633,14 +633,17 @@ struct AppRowView: View {
         if let update = row.update {
             if let state = engine.installs[update.id] {
                 if !state.finished {
-                    HStack(spacing: 7) {
+                    HStack(spacing: 8) {
                         ProgressView(value: state.fraction ?? 0)
                             .progressViewStyle(.linear)
-                            .frame(width: 60)
+                            .frame(width: 52)
                         Text(state.phase)
                             .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                        Button("取消") { engine.cancel(update) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                     }
                 } else if state.failed {
                     HStack(spacing: 7) {
