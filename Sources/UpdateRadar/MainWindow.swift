@@ -85,7 +85,6 @@ struct MainWindow: View {
             detailView
         }
         .navigationSplitViewStyle(.balanced)
-        .searchable(text: $engine.searchText, placement: .sidebar, prompt: "搜索应用")
         .frame(minWidth: 900, minHeight: 580)
         .onReceive(NotificationCenter.default.publisher(for: .radarShowLogs)) { _ in
             showLogs = true
@@ -107,7 +106,14 @@ struct MainWindow: View {
         }
         .listStyle(.sidebar)
         .navigationSplitViewColumnWidth(min: 210, ideal: 232, max: 290)
-        .safeAreaInset(edge: .top, spacing: 0) { appHeader }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                appHeader
+                searchField
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+            }
+        }
     }
 
     @ViewBuilder
@@ -153,6 +159,30 @@ struct MainWindow: View {
                 .font(.system(size: 15))
         }
         .padding(.vertical, 4)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField("搜索应用", text: $engine.searchText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+            if !engine.searchText.isEmpty {
+                Button {
+                    engine.searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .modifier(GlassCapsule())
     }
 
     private var appHeader: some View {
@@ -504,5 +534,28 @@ struct BrandIcon: View {
             .aspectRatio(contentMode: .fit)
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous))
+    }
+}
+
+/// 搜索框外观：macOS 26 起用系统原生 Liquid Glass，低版本退回超薄材质胶囊
+private struct GlassCapsule: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .overlay(
+                    Capsule().strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.07),
+                        lineWidth: 0.8
+                    )
+                )
+        } else {
+            content
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 0.8))
+        }
     }
 }
