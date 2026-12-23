@@ -183,9 +183,12 @@ struct MainWindow: View {
     // MARK: - 详情
 
     private var detailView: some View {
-        content
-            .navigationTitle(current.title)
-            .navigationSubtitle(subtitle)
+        VStack(alignment: .leading, spacing: 0) {
+            pageHeader
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+            .navigationTitle("应用搭")
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if engine.phase.isRunning {
@@ -227,7 +230,22 @@ struct MainWindow: View {
             return "已扫描 \(engine.allApps.count) 个应用"
         }
         let time = last.formatted(date: .omitted, time: .shortened)
-        return "上次检查 \(time) · \(engine.updates.count) 个可更新"
+        return "上次检查 \(time)"
+    }
+
+    /// 自绘页面标题：系统大标题字号不可调，这里按需要放大、拉开行距
+    private var pageHeader: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(current.title)
+                .font(.system(size: 28, weight: .semibold))
+            Text(subtitle)
+                .font(.system(size: 14.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 2)
     }
 
     @ViewBuilder
