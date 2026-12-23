@@ -10,6 +10,7 @@ struct RowModel: Identifiable {
 enum FilterKind: String, CaseIterable, Identifiable, Hashable {
     case updates
     case latest
+    case uninstall
 
     var id: String { rawValue }
 
@@ -17,6 +18,7 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .updates: return "全部可更新"
         case .latest: return "已是最新"
+        case .uninstall: return "卸载应用"
         }
     }
 
@@ -24,13 +26,24 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .updates: return "arrow.down.circle"
         case .latest: return "checkmark.seal"
+        case .uninstall: return "trash"
         }
     }
 }
 
 struct MainWindow: View {
     @ObservedObject var engine: UpdateEngine
-    @State private var filter: FilterKind = .updates
+    @State private var filter: FilterKind = MainWindow.initialFilter
+
+    /// 离屏渲染 / 调试时可用 `--filter uninstall` 指定打开的分组
+    static var initialFilter: FilterKind {
+        let args = ProcessInfo.processInfo.arguments
+        if let idx = args.firstIndex(of: "--filter"), idx + 1 < args.count,
+           let kind = FilterKind(rawValue: args[idx + 1]) {
+            return kind
+        }
+        return .updates
+    }
     @State private var showLogs = false
     @State private var uninstallTarget: InstalledApp?
     @Environment(\.controlActiveState) private var controlActiveState
@@ -41,6 +54,7 @@ struct MainWindow: View {
         switch kind {
         case .updates: return engine.updates.count
         case .latest: return latestCount
+        case .uninstall: return engine.allApps.count
         }
     }
 
@@ -95,6 +109,7 @@ struct MainWindow: View {
         List(selection: $filter) {
             sideRow(.updates)
             sideRow(.latest)
+            sideRow(.uninstall)
         }
         .listStyle(.sidebar)
         .contentMargins(.top, 14, for: .scrollContent)
@@ -185,8 +200,12 @@ struct MainWindow: View {
     private var detailView: some View {
         VStack(alignment: .leading, spacing: 0) {
             pageHeader
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if current == .uninstall {
+                uninstallPage
+            } else {
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
             .navigationTitle("应用搭")
             .toolbar {
@@ -225,6 +244,12 @@ struct MainWindow: View {
     }
 
     private var subtitle: String {
+        if current == .uninstall {
+            let keyword = engine.searchText.trimmingCharacters(in: .whitespaces)
+            return keyword.isEmpty
+                ? "共 \(engine.allApps.count) 个应用"
+                : "找到 \(uninstallApps.count) 个应用"
+        }
         if engine.phase.isRunning { return "正在检查更新…" }
         guard let last = engine.lastCheck else {
             return "已扫描 \(engine.allApps.count) 个应用"
@@ -269,13 +294,50 @@ struct MainWindow: View {
         } else {
             List {
                 ForEach(rows) { row in
-                    AppRowView(row: row, engine: engine) { app in
+                    AppRowView(row: row, engine: engine)
+                }
+            }
+            .listStyle(.inset)
+            .scrollContentBackground(.hidden)
+        }
+    }
+
+    // MARK: - 卸载页
+
+    private var uninstallApps: [InstalledApp] {
+        let keyword = engine.searchText.trimmingCharacters(in: .whitespaces)
+        guard !keyword.isEmpty else { return engine.allApps }
+        return engine.allApps.filter {
+            $0.name.localizedCaseInsensitiveContains(keyword)
+                || $0.bundleId.localizedCaseInsensitiveContains(keyword)
+        }
+    }
+
+    @ViewBuilder
+    private var uninstallPage: some View {
+        if engine.allApps.isEmpty {
+            ContentUnavailableView {
+                Label("还没有扫描到应用", systemImage: "trash")
+            } description: {
+                Text("先到「全部可更新」里重新检查一次")
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if uninstallApps.isEmpty {
+            ContentUnavailableView {
+                Label("没有匹配的应用", systemImage: "magnifyingglass")
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            List {
+                ForEach(uninstallApps) { app in
+                    UninstallRow(app: app, ownBundleId: Bundle.main.bundleIdentifier) {
                         uninstallTarget = app
                     }
                 }
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
+            .contentMargins(.trailing, 18, for: .scrollContent)
         }
     }
 
@@ -300,7 +362,6 @@ struct MainWindow: View {
 struct AppRowView: View {
     let row: RowModel
     @ObservedObject var engine: UpdateEngine
-    var onUninstall: (InstalledApp) -> Void = { _ in }
     @State private var notesExpanded = false
 
     private var channelTitle: String {
@@ -336,8 +397,6 @@ struct AppRowView: View {
 
                 actionArea
                     .frame(width: 168, alignment: .trailing)
-
-                rowMenu
             }
 
             if let notes = row.update?.releaseNotes, !notes.isEmpty, notesExpanded {
@@ -349,10 +408,6 @@ struct AppRowView: View {
         .padding(.vertical, 15)
         .contentShape(Rectangle())
         .contextMenu {
-            if !isSelf {
-                Button("卸载「\(row.app.name)」…") { onUninstall(row.app) }
-                Divider()
-            }
             if let notes = row.update?.releaseNotes, !notes.isEmpty {
                 Button(notesExpanded ? "收起更新说明" : "查看更新说明") {
                     withAnimation(.easeInOut(duration: 0.15)) { notesExpanded.toggle() }
@@ -369,35 +424,6 @@ struct AppRowView: View {
             }
             Button("不再检查「\(row.app.name)」") { engine.ignore(app: row.app) }
         }
-    }
-
-    /// 自己不能被自己卸载
-    private var isSelf: Bool {
-        guard let own = Bundle.main.bundleIdentifier else { return false }
-        return row.app.bundleId == own
-    }
-
-    /// 每行右侧的「更多」菜单：卸载 / 打开页面 / 不再检查
-    private var rowMenu: some View {
-        Menu {
-            if !isSelf {
-                Button("卸载「\(row.app.name)」…") { onUninstall(row.app) }
-                Divider()
-            }
-            if let page = row.update?.pageURL, let url = URL(string: page) {
-                Button("打开应用页面") { NSWorkspace.shared.open(url) }
-                Divider()
-            }
-            Button("不再检查此应用") { engine.ignore(app: row.app) }
-        } label: {
-            Image(systemName: "ellipsis.circle")
-                .font(.system(size: 16))
-                .foregroundStyle(.secondary)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("更多操作")
     }
 
     @ViewBuilder
@@ -504,6 +530,54 @@ struct AppRowView: View {
                 .font(.system(size: 13))
                 .foregroundStyle(.tertiary)
         }
+    }
+}
+
+/// 卸载页里的一行：应用 + 版本 + 卸载按钮
+struct UninstallRow: View {
+    let app: InstalledApp
+    let ownBundleId: String?
+    var onUninstall: () -> Void
+
+    private var isSelf: Bool {
+        guard let own = ownBundleId else { return false }
+        return app.bundleId == own
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(nsImage: app.icon)
+                .resizable()
+                .frame(width: 44, height: 44)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(app.name)
+                    .font(.system(size: 15.5, weight: .semibold))
+                    .lineLimit(1)
+                Text(app.bundleId.isEmpty ? app.path.path : app.bundleId)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: 16)
+
+            Text(app.version)
+                .font(.system(size: 13.5))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .frame(width: 88, alignment: .trailing)
+
+            Button("卸载…") { onUninstall() }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .disabled(isSelf)
+                .help(isSelf ? "应用搭正在运行，不能卸载自己" : "卸载并清理残留")
+                .frame(width: 84, alignment: .trailing)
+        }
+        .padding(.vertical, 13)
+        .contentShape(Rectangle())
     }
 }
 
