@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// 菜单栏面板：贴近系统 popover 的原生排版（小字号、紧凑行高、统一材质）
+/// 菜单栏面板：只用系统原生控件，字号整体放大一档
 struct MenuBarPanel: View {
     @ObservedObject var engine: UpdateEngine
     @State private var hoveredID: AppUpdate.ID?
@@ -30,7 +30,7 @@ struct MenuBarPanel: View {
             content
             footer
         }
-        .frame(width: 360)
+        .frame(width: 380)
         .task { await engine.checkIfNeeded() }
     }
 
@@ -40,9 +40,9 @@ struct MenuBarPanel: View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("应用搭")
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                 Text(subtitle)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -53,8 +53,8 @@ struct MenuBarPanel: View {
                 Task { await engine.checkAll() }
             } label: {
                 Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 12, weight: .regular))
-                    .frame(width: 20, height: 20)
+                    .font(.system(size: 14))
+                    .frame(width: 22, height: 22)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
@@ -62,9 +62,9 @@ struct MenuBarPanel: View {
             .disabled(engine.phase.isRunning)
             .help("重新检查")
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 11)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 9)
     }
 
     // MARK: - 主体
@@ -81,42 +81,41 @@ struct MenuBarPanel: View {
     }
 
     private var checkingView: some View {
-        VStack(spacing: 9) {
+        VStack(spacing: 10) {
             if case .checking(let done, let total) = engine.phase {
                 ProgressView(value: total > 0 ? Double(done) / Double(total) : 0)
                     .progressViewStyle(.linear)
                 Text("正在核对 \(done) / \(total)")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             } else {
                 ProgressView()
-                    .controlSize(.small)
                 Text(engine.activity)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 24)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 26)
         .frame(maxWidth: .infinity)
     }
 
     private var emptyView: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 9) {
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 22))
+                .font(.system(size: 26))
                 .foregroundStyle(.green)
             Text("所有应用都是最新版本")
-                .font(.system(size: 12))
+                .font(.system(size: 13))
             if let last = engine.lastCheck {
                 Text("检查于 \(last.formatted(date: .omitted, time: .shortened))")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 24)
+        .padding(.vertical, 26)
     }
 
     private var listView: some View {
@@ -126,42 +125,32 @@ struct MenuBarPanel: View {
             }
 
             if engine.updates.count > previewUpdates.count {
-                Button {
+                Button("还有 \(engine.updates.count - previewUpdates.count) 个…") {
                     openMainWindow()
-                } label: {
-                    Text("还有 \(engine.updates.count - previewUpdates.count) 个…")
-                        .font(.system(size: 11))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.primary.opacity(hoveredID == "more" ? 0.055 : 0))
-                )
-                .onHover { inside in hoveredID = inside ? "more" : nil }
-                .padding(.bottom, 2)
+                .buttonStyle(.link)
+                .font(.system(size: 12))
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity)
             }
         }
-        .padding(.horizontal, 7)
-        .padding(.bottom, 4)
+        .padding(.horizontal, 9)
+        .padding(.bottom, 5)
     }
 
     private func row(_ update: AppUpdate) -> some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 10) {
             Image(nsImage: update.app.icon)
                 .resizable()
-                .frame(width: 28, height: 28)
-                .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                .frame(width: 30, height: 30)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(update.app.name)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
                 Text("\(update.app.version) → \(update.latestVersion)")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -170,10 +159,10 @@ struct MenuBarPanel: View {
 
             trailing(for: update)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color.primary.opacity(hoveredID == update.id ? 0.055 : 0))
         )
         .contentShape(Rectangle())
@@ -189,16 +178,16 @@ struct MenuBarPanel: View {
     @ViewBuilder
     private func trailing(for update: AppUpdate) -> some View {
         if let state = engine.installs[update.id], !state.finished {
-            HStack(spacing: 4) {
-                ProgressView().controlSize(.mini)
+            HStack(spacing: 5) {
+                ProgressView().controlSize(.small)
                 Text(state.phase)
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
         } else if let state = engine.installs[update.id], state.failed {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
+                .font(.system(size: 13))
                 .foregroundStyle(.orange)
                 .help(state.message)
         } else if update.channel == .appStore, update.storeID != nil {
@@ -207,14 +196,12 @@ struct MenuBarPanel: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .buttonBorderShape(.capsule)
         } else if update.canAutoInstall {
             Button("更新") {
                 Task { await engine.install(update) }
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
-            .buttonBorderShape(.capsule)
         } else {
             Button("下载页") {
                 if let page = update.pageURL, let url = URL(string: page) {
@@ -223,7 +210,6 @@ struct MenuBarPanel: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .buttonBorderShape(.capsule)
         }
     }
 
@@ -231,36 +217,25 @@ struct MenuBarPanel: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            Button {
+            Button("查看全部") {
                 openMainWindow()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "square.grid.2x2")
-                        .font(.system(size: 10.5))
-                    Text("查看全部")
-                        .font(.system(size: 11))
-                }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .buttonStyle(.link)
+            .font(.system(size: 12))
 
             Spacer(minLength: 6)
 
             if !engine.updates.isEmpty {
-                Button {
+                Button("全部更新") {
                     Task { await engine.installAll() }
-                } label: {
-                    Label("全部更新", systemImage: "arrow.down.circle.fill")
                 }
                 .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .buttonBorderShape(.capsule)
+                .controlSize(.regular)
                 .disabled(engine.autoInstallableCount == 0 || installBusy)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
         .overlay(alignment: .top) { Divider().opacity(0.6) }
     }
 
