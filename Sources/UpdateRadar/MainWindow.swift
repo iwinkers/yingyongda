@@ -197,9 +197,9 @@ struct MainWindow: View {
                     if engine.phase.isRunning {
                         HStack(spacing: 8) {
                             ProgressView()
-                                .controlSize(.small)
+                                .controlSize(.regular)
                             Text(engine.activity)
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 13))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -209,6 +209,7 @@ struct MainWindow: View {
                         } label: {
                             Label("重新检查", systemImage: "arrow.clockwise")
                         }
+                        .controlSize(.large)
                         .help("重新检查所有应用的更新")
 
                         Button {
@@ -217,6 +218,7 @@ struct MainWindow: View {
                             Label("全部更新", systemImage: "arrow.down.circle")
                         }
                         .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
                         .disabled(engine.autoInstallableCount == 0
                                   || engine.installs.values.contains { !$0.finished })
                         .help("安装所有可自动更新的应用")
@@ -241,7 +243,7 @@ struct MainWindow: View {
                 ProgressView()
                     .controlSize(.large)
                 Text(engine.activity.isEmpty ? "正在检查更新…" : engine.activity)
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 13.5))
                     .foregroundStyle(.secondary)
                 if case .checking(let done, let total) = engine.phase, total > 0 {
                     ProgressView(value: Double(done) / Double(total))
@@ -301,14 +303,14 @@ struct AppRowView: View {
             HStack(alignment: .center, spacing: 12) {
                 Image(nsImage: row.app.icon)
                     .resizable()
-                    .frame(width: 38, height: 38)
+                    .frame(width: 44, height: 44)
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(row.app.name)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 15.5, weight: .semibold))
                         .lineLimit(1)
                     Text(channelTitle)
-                        .font(.system(size: 12))
+                        .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -318,16 +320,16 @@ struct AppRowView: View {
                 versionText
 
                 actionArea
-                    .frame(width: 152, alignment: .trailing)
+                    .frame(width: 184, alignment: .trailing)
             }
 
             if let notes = row.update?.releaseNotes, !notes.isEmpty, notesExpanded {
                 notesBlock(notes)
-                    .padding(.leading, 46)
+                    .padding(.leading, 52)
                     .padding(.top, 5)
             }
         }
-        .padding(.vertical, 11)
+        .padding(.vertical, 15)
         .contentShape(Rectangle())
         .contextMenu {
             if let notes = row.update?.releaseNotes, !notes.isEmpty {
@@ -355,21 +357,21 @@ struct AppRowView: View {
                 Text(row.app.version)
                     .foregroundStyle(.secondary)
                 Image(systemName: "arrow.right")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(.quaternary)
                 Text(update.latestVersion)
                     .fontWeight(.medium)
             }
-            .font(.system(size: 12.5))
+            .font(.system(size: 13.5))
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
-            .frame(minWidth: 180, alignment: .trailing)
+            .frame(minWidth: 200, alignment: .trailing)
         } else {
             Text(row.app.version)
-                .font(.system(size: 12.5))
+                .font(.system(size: 13.5))
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
-                .frame(minWidth: 180, alignment: .trailing)
+                .frame(minWidth: 200, alignment: .trailing)
         }
     }
 
@@ -378,7 +380,7 @@ struct AppRowView: View {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "[\\n\\u{2028}]{2,}", with: "\n", options: .regularExpression)
         return Text(text)
-            .font(.system(size: 11.5))
+            .font(.system(size: 12.5))
             .foregroundStyle(.secondary)
             .lineLimit(6)
             .fixedSize(horizontal: false, vertical: true)
@@ -396,14 +398,14 @@ struct AppRowView: View {
                             .progressViewStyle(.linear)
                             .frame(width: 60)
                         Text(state.phase)
-                            .font(.system(size: 11))
+                            .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 } else if state.failed {
                     HStack(spacing: 7) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11))
+                            .font(.system(size: 12.5))
                             .foregroundStyle(.orange)
                             .help(state.message)
                         Button("重试") {
@@ -416,10 +418,10 @@ struct AppRowView: View {
                 } else {
                     HStack(spacing: 5) {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 12))
+                            .font(.system(size: 13.5))
                             .foregroundStyle(.green)
                         Text(state.phase)
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -429,14 +431,14 @@ struct AppRowView: View {
                     Installer.openAppStoreUpdates()
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.large)
                 .help(update.note ?? "打开 App Store 更新列表")
             } else if update.canAutoInstall {
                 Button("更新") {
                     Task { await engine.install(update) }
                 }
                 .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .controlSize(.large)
             } else {
                 Button("下载页") {
                     if let page = update.pageURL, let url = URL(string: page) {
@@ -444,12 +446,12 @@ struct AppRowView: View {
                     }
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.large)
                 .help(update.note ?? "打开下载页面")
             }
         } else {
             Text("最新")
-                .font(.system(size: 11.5))
+                .font(.system(size: 13))
                 .foregroundStyle(.tertiary)
         }
     }
