@@ -9,7 +9,6 @@ struct RowModel: Identifiable {
 
 enum FilterKind: String, CaseIterable, Identifiable, Hashable {
     case updates
-    case auto
     case latest
 
     var id: String { rawValue }
@@ -17,7 +16,6 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .updates: return "全部可更新"
-        case .auto: return "可自动安装"
         case .latest: return "已是最新"
         }
     }
@@ -25,7 +23,6 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
     var icon: String {
         switch self {
         case .updates: return "arrow.down.circle"
-        case .auto: return "bolt"
         case .latest: return "checkmark.seal"
         }
     }
@@ -43,7 +40,6 @@ struct MainWindow: View {
     private func count(_ kind: FilterKind) -> Int {
         switch kind {
         case .updates: return engine.updates.count
-        case .auto: return engine.autoInstallableCount
         case .latest: return latestCount
         }
     }
@@ -61,12 +57,7 @@ struct MainWindow: View {
                 .filter { !updated.contains($0.id) }
                 .map { RowModel(app: $0, update: nil) }
         } else {
-            var pool = engine.updates
-            switch current {
-            case .auto: pool = pool.filter(\.canAutoInstall)
-            default: break
-            }
-            list = pool.map { RowModel(app: $0.app, update: $0) }
+            list = engine.updates.map { RowModel(app: $0.app, update: $0) }
         }
 
         let keyword = engine.searchText.trimmingCharacters(in: .whitespaces)
@@ -102,13 +93,11 @@ struct MainWindow: View {
 
     private var sidebar: some View {
         List(selection: $filter) {
-            groupHeader("更新")
             sideRow(.updates)
-            sideRow(.auto)
-            groupHeader("状态")
             sideRow(.latest)
         }
         .listStyle(.sidebar)
+        .contentMargins(.top, 6, for: .scrollContent)
         .navigationSplitViewColumnWidth(min: 210, ideal: 232, max: 290)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
@@ -133,16 +122,6 @@ struct MainWindow: View {
                     .tag(kind)
             }
         }
-    }
-
-    private func groupHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .padding(.top, 14)
-            .padding(.bottom, 1)
-            .listRowSeparator(.hidden)
-            .selectionDisabled()
     }
 
     private func iconColor(_ kind: FilterKind) -> AnyShapeStyle {
