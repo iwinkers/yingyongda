@@ -41,7 +41,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         trace("show() 新建窗口")
         let hosting = NSHostingController(rootView: MainWindow(engine: engine))
         let w = NSWindow(contentViewController: hosting)
-        w.title = "应用搭"
+        w.title = ""
         w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         w.titleVisibility = .visible
         w.titlebarAppearsTransparent = true

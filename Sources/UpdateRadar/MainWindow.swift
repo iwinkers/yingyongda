@@ -237,7 +237,6 @@ struct MainWindow: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-            .navigationTitle("应用搭")
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if engine.phase.isRunning {
