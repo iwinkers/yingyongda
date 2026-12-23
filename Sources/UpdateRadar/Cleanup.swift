@@ -3,7 +3,7 @@ import AppKit
 import CryptoKit
 
 /// 清理板块的一条记录（孤立文件 / 安装包 / 重复文件 / 大文件…）
-struct CleanItem: Identifiable, Hashable {
+struct CleanItem: Identifiable, Hashable, Codable {
     let id: String
     let name: String
     let path: String
@@ -268,13 +268,31 @@ enum Cleanup {
 
     // MARK: - 空间占用
 
-    struct SpaceReport {
+    struct SpaceReport: Codable {
         var total: Int64 = 0
         var free: Int64 = 0
         var dirs: [CleanItem] = []
         var bigFiles: [CleanItem] = []
+        var scannedAt: Date = .distantPast
 
         var used: Int64 { max(0, total - free) }
+    }
+
+    // MARK: 空间占用缓存（冷启动先显示上次结果，避免空等）
+
+    static var spaceCacheURL: URL {
+        Installer.supportDir.appendingPathComponent("space.json")
+    }
+
+    static func loadSpaceCache() -> SpaceReport? {
+        guard let d = try? Data(contentsOf: spaceCacheURL) else { return nil }
+        return try? JSONDecoder().decode(SpaceReport.self, from: d)
+    }
+
+    static func saveSpaceCache(_ r: SpaceReport) {
+        guard let d = try? JSONEncoder().encode(r) else { return }
+        try? fm.createDirectory(at: Installer.supportDir, withIntermediateDirectories: true)
+        try? d.write(to: spaceCacheURL, options: .atomic)
     }
 
     static func spaceReport() -> SpaceReport {
@@ -297,9 +315,15 @@ enum Cleanup {
             ("系统缓存", home.appendingPathComponent("Library/Caches")),
             ("应用容器", home.appendingPathComponent("Library/Containers"))
         ]
-        for (label, url) in dirs {
-            guard fm.fileExists(atPath: url.path) else { continue }
-            report.dirs.append(CleanItem(id: url.path, name: label, path: url.path, size: size(of: url), detail: "目录"))
+        // 各目录体积并行统计（单线程逐个递归约 20 秒，并行后明显更快）
+        var sizes = [Int64](repeating: -1, count: dirs.count)
+        DispatchQueue.concurrentPerform(iterations: dirs.count) { i in
+            let url = dirs[i].1
+            guard fm.fileExists(atPath: url.path) else { return }
+            sizes[i] = size(of: url)
+        }
+        for (i, d) in dirs.enumerated() where sizes[i] >= 0 {
+            report.dirs.append(CleanItem(id: d.1.path, name: d.0, path: d.1.path, size: sizes[i], detail: "目录"))
         }
         report.dirs.sort { $0.size > $1.size }
 
@@ -320,6 +344,8 @@ enum Cleanup {
             }
         }
         report.bigFiles = big.sorted { $0.size > $1.size }
+        report.scannedAt = Date()
+        saveSpaceCache(report)
         return report
     }
 

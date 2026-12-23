@@ -195,13 +195,16 @@ struct SpacePage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                if scanning {
-                    ProgressView().controlSize(.small)
-                    Text("正在统计磁盘占用…")
+                if let r = report {
+                    ProgressView()
+                        .controlSize(.small)
+                        .opacity(scanning ? 1 : 0)
+                    Text("已用 \(Cleanup.humanSize(r.used)) · 可用 \(Cleanup.humanSize(r.free))\(scanning ? " · 更新中…" : "")")
                         .font(.system(size: 13.5))
                         .foregroundStyle(.secondary)
-                } else if let r = report {
-                    Text("已用 \(Cleanup.humanSize(r.used)) · 可用 \(Cleanup.humanSize(r.free))")
+                } else if scanning {
+                    ProgressView().controlSize(.small)
+                    Text("正在统计磁盘占用…")
                         .font(.system(size: 13.5))
                         .foregroundStyle(.secondary)
                 }
@@ -241,7 +244,10 @@ struct SpacePage: View {
             }
         }
         .onAppear {
-            if report == nil && !scanning { scan() }
+            if report == nil {
+                report = Cleanup.loadSpaceCache()   // 先显示上次结果，避免空等
+            }
+            if !scanning { scan() }
         }
         .alert("删除大文件？", isPresented: $confirmTrash) {
             Button("取消", role: .cancel) {}
