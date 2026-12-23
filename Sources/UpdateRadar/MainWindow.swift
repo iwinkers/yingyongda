@@ -213,13 +213,28 @@ struct MainWindow: View {
     private var appHeader: some View {
         HStack(spacing: 11) {
             BrandIcon(size: 40)
-            Text("应用搭")
-                .font(.system(size: 19.5, weight: .semibold))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("应用搭")
+                    .font(.system(size: 19.5, weight: .semibold))
+                if !appVersionText.isEmpty {
+                    Text(appVersionText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 10)
+        .padding(.top, -16)
+        .padding(.bottom, 8)
+    }
+
+    private var appVersionText: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        if short.isEmpty { return build.isEmpty ? "" : build }
+        return build.isEmpty ? short : "\(short) (\(build))"
     }
 
     // MARK: - 详情
