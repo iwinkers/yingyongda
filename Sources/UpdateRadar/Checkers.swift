@@ -246,7 +246,8 @@ enum HomebrewChecker {
         "Firefox": "firefox",
         "Visual Studio Code": "visual-studio-code",
         "Docker": "docker",
-        "zoom.us": "zoom"
+        "zoom.us": "zoom",
+        "Tailscale": "tailscale-app"
     ]
 
     static func guessTokens(for app: InstalledApp) -> [String] {
@@ -260,7 +261,11 @@ enum HomebrewChecker {
             .replacingOccurrences(of: " ", with: "-")
             .filter { ($0.isASCII && $0.isLetter) || $0.isNumber || $0 == "-" || $0 == "." || $0 == "+" }
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        if !normalized.isEmpty { guesses.append(normalized) }
+        if !normalized.isEmpty {
+            guesses.append(normalized)
+            // 不少 cask 用「应用名-app」的命名（如 tailscale-app），补一次后缀尝试
+            guesses.append(normalized + "-app")
+        }
 
         if let last = app.bundleId.split(separator: ".").last {
             let s = String(last).lowercased()
