@@ -11,6 +11,10 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
     case updates
     case latest
     case uninstall
+    case orphans
+    case space
+    case installers
+    case duplicates
     case startup
 
     var id: String { rawValue }
@@ -19,7 +23,11 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .updates: return "全部可更新"
         case .latest: return "已是最新"
-        case .uninstall: return "卸载应用"
+        case .uninstall: return "应用程序"
+        case .orphans: return "孤立文件"
+        case .space: return "空间占用"
+        case .installers: return "安装器与备份"
+        case .duplicates: return "重复项"
         case .startup: return "启动项与扩展"
         }
     }
@@ -28,7 +36,11 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .updates: return "arrow.down.circle"
         case .latest: return "checkmark.seal"
-        case .uninstall: return "trash"
+        case .uninstall: return "square.grid.2x2"
+        case .orphans: return "questionmark.folder"
+        case .space: return "internaldrive"
+        case .installers: return "shippingbox"
+        case .duplicates: return "square.on.square"
         case .startup: return "switch.2"
         }
     }
@@ -67,6 +79,7 @@ struct MainWindow: View {
         case .updates: return engine.updates.count
         case .latest: return latestCount
         case .uninstall: return engine.allApps.count
+        case .orphans, .space, .installers, .duplicates: return 0
         case .startup: return bgItems.count
         }
     }
@@ -166,8 +179,18 @@ struct MainWindow: View {
     private var orderedKinds: [FilterKind] {
         let saved = sidebarOrder.split(separator: ",")
             .compactMap { FilterKind(rawValue: String($0)) }
-        let missing = FilterKind.allCases.filter { !saved.contains($0) }
-        return saved + missing
+        if saved.isEmpty { return FilterKind.allCases }
+        var result = saved
+        for kind in FilterKind.allCases where !result.contains(kind) {
+            guard let idx = FilterKind.allCases.firstIndex(of: kind) else { continue }
+            let following = FilterKind.allCases[(idx + 1)...].first { result.contains($0) }
+            if let following, let pos = result.firstIndex(of: following) {
+                result.insert(kind, at: pos)
+            } else {
+                result.append(kind)
+            }
+        }
+        return result
     }
 
     @ViewBuilder
@@ -263,6 +286,17 @@ struct MainWindow: View {
             pageHeader
             if current == .uninstall {
                 uninstallPage
+            } else if current == .orphans {
+                CleanListPage(hint: "正在查找已卸载应用留下的文件…",
+                              loader: { Cleanup.orphans() })
+            } else if current == .installers {
+                CleanListPage(hint: "正在查找安装包与旧版本备份…",
+                              loader: { Cleanup.installersAndBackups() })
+            } else if current == .duplicates {
+                CleanListPage(hint: "正在比对内容相同的文件，文件多时需要一会儿…",
+                              loader: { Cleanup.duplicates() })
+            } else if current == .space {
+                SpacePage()
             } else if current == .startup {
                 startupPage
                     .onAppear { reloadBackgroundItems() }
@@ -282,7 +316,7 @@ struct MainWindow: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
-                    } else {
+                    } else if current == .updates || current == .latest {
                         Button {
                             Task { await engine.checkAll() }
                         } label: {
@@ -302,6 +336,10 @@ struct MainWindow: View {
                 ? "共 \(engine.allApps.count) 个应用"
                 : "找到 \(uninstallApps.count) 个应用"
         }
+        if current == .orphans { return "已卸载应用残留的支持文件、缓存、偏好与容器" }
+        if current == .space { return "磁盘与目录占用概览，可清理大文件" }
+        if current == .installers { return "本机残留的安装包与应用旧版本备份" }
+        if current == .duplicates { return "内容完全相同的文件，每组只列可删的重复份" }
         if current == .startup {
             if bgBusy { return "正在写入登录项数据库…" }
             let orphan = bgItems.filter(\.isOrphan).count

@@ -45,6 +45,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let idx = args.firstIndex(of: "--uninstall"), idx + 1 < args.count {
             Headless.uninstall(args[idx + 1])
         }
+        if let idx = args.firstIndex(of: "--clean"), idx + 1 < args.count {
+            Headless.clean(args[idx + 1])
+        }
         if args.contains("--btm-list") {
             Headless.btmList()
         }

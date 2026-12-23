@@ -254,4 +254,28 @@ extension Headless {
         sema.wait()
         exit(0)
     }
+
+    /// 调试：打印清理扫描结果
+    static func clean(_ kind: String) {
+        let items: [CleanItem]
+        switch kind {
+        case "orphans": items = Cleanup.orphans()
+        case "installers": items = Cleanup.installersAndBackups()
+        case "duplicates": items = Cleanup.duplicates()
+        default: items = []
+        }
+        if kind == "space" {
+            let r = Cleanup.spaceReport()
+            print("磁盘 共 \(Cleanup.humanSize(r.total)) 可用 \(Cleanup.humanSize(r.free))")
+            for d in r.dirs { print("  \(d.name)  \(Cleanup.humanSize(d.size))") }
+            for f in r.bigFiles.prefix(15) { print("  大文件 \(f.name)  \(Cleanup.humanSize(f.size))") }
+        } else {
+            let total = items.reduce(Int64(0)) { $0 + $1.size }
+            print("\(kind): \(items.count) 项 共 \(Cleanup.humanSize(total))")
+            for i in items.prefix(25) {
+                print("  [\(i.detail)] \(i.name) \(Cleanup.humanSize(i.size))  \(i.path)")
+            }
+        }
+        exit(0)
+    }
 }
