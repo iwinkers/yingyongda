@@ -221,9 +221,15 @@ final class UpdateEngine: ObservableObject {
     }
 
     nonisolated static func evaluate(app: InstalledApp, masIDs: Set<String>, skipStore: Bool = false) async -> AppUpdate? {
+        // App Store 装的应用（带 _MASReceipt）只能用商店更新，
+        // 同名的 Homebrew / 官网直装版属于另一个发行渠道，版本号不可比，不能拿来提示"有新版本"
+        let isMasApp = FileManager.default.fileExists(
+            atPath: app.path.appendingPathComponent("Contents/_MASReceipt/receipt").path
+        )
+
         async let storeAsync: StoreLookup? = storeLookup(app: app, skip: skipStore)
-        async let sparkleAsync: AppcastEntry? = sparkleEntry(for: app)
-        async let brewAsync: AppUpdate? = brewCandidate(app: app)
+        async let sparkleAsync: AppcastEntry? = isMasApp ? nil : sparkleEntry(for: app)
+        async let brewAsync: AppUpdate? = isMasApp ? nil : brewCandidate(app: app)
 
         let store = await storeAsync
         let sparkle = await sparkleAsync
@@ -232,7 +238,7 @@ final class UpdateEngine: ObservableObject {
         var candidates: [AppUpdate] = []
 
         if let store, compareVersions(local: app.version, remote: store.version) == .newer {
-            let isMasInstalled = !store.trackId.isEmpty && masIDs.contains(store.trackId)
+            let isMasInstalled = isMasApp || (!store.trackId.isEmpty && masIDs.contains(store.trackId))
             candidates.append(AppUpdate(
                 app: app,
                 latestVersion: store.version,
