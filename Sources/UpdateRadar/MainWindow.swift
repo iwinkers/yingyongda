@@ -454,7 +454,7 @@ struct MainWindow: View {
                 .lineLimit(1)
         }
         .padding(.horizontal, 20)
-        .padding(.top, 12)
+        .padding(.top, 0)
         .padding(.bottom, 2)
     }
 
