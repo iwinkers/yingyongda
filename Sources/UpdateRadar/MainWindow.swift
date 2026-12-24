@@ -16,7 +16,6 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
     case space
     case installers
     case duplicates
-    case startup
 
     var id: String { rawValue }
 
@@ -30,7 +29,6 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
         case .space: return "空间占用"
         case .installers: return "安装器与备份"
         case .duplicates: return "重复项"
-        case .startup: return "启动项与扩展"
         }
     }
 
@@ -44,7 +42,6 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
         case .space: return "internaldrive"
         case .installers: return "shippingbox"
         case .duplicates: return "square.on.square"
-        case .startup: return "switch.2"
         }
     }
 }
@@ -53,13 +50,11 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
 enum SidebarGroup: String, CaseIterable {
     case apps
     case cleanup
-    case system
 
     var title: String {
         switch self {
         case .apps: return "应用"
         case .cleanup: return "清理"
-        case .system: return "系统"
         }
     }
 
@@ -67,7 +62,6 @@ enum SidebarGroup: String, CaseIterable {
         switch self {
         case .apps: return kind == .updates || kind == .latest
         case .cleanup: return [.orphans, .junk, .space, .installers, .duplicates].contains(kind)
-        case .system: return kind == .startup
         }
     }
 }
@@ -77,7 +71,7 @@ struct MainWindow: View {
     @State private var filter: FilterKind = MainWindow.initialFilter
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     /// 侧边栏顺序（可拖动调整，持久化到 UserDefaults）
-    @AppStorage("sidebarOrder") private var sidebarOrder = "updates,latest,uninstall,startup"
+    @AppStorage("sidebarOrder") private var sidebarOrder = "updates,latest,uninstall"
 
     /// 离屏渲染 / 调试时可用 `--filter uninstall` 指定打开的分组
     static var initialFilter: FilterKind {
@@ -90,12 +84,6 @@ struct MainWindow: View {
     }
     @State private var showLogs = false
     @State private var uninstallTarget: InstalledApp?
-    @State private var bgItems: [BackgroundItem] = []
-    @State private var bgBusy = false
-    @State private var bgMessage: String?
-    @State private var bgConfirmReset = false
-    @State private var bgLoaded = false
-    @State private var bgShowMessage = false
     @Environment(\.controlActiveState) private var controlActiveState
 
     private var current: FilterKind { filter }
@@ -106,7 +94,6 @@ struct MainWindow: View {
         case .latest: return latestCount
         case .uninstall: return engine.allApps.count
         case .orphans, .junk, .space, .installers, .duplicates: return 0
-        case .startup: return bgItems.count
         }
     }
 
@@ -149,22 +136,6 @@ struct MainWindow: View {
             }
         }
         .frame(minWidth: 900, minHeight: 580)
-        .onAppear {
-            if bgItems.isEmpty { reloadBackgroundItems() }
-        }
-        .alert("重置全部后台项？", isPresented: $bgConfirmReset) {
-            Button("取消", role: .cancel) {}
-            Button("重置", role: .destructive) {
-                Task { await resetBackgroundItems() }
-            }
-        } message: {
-            Text("会清空系统里所有应用的登录项与后台项登记（不会删除应用），重启后各应用会按需重新登记。需要自启的应用要在各自设置里重新勾选。")
-        }
-        .alert("启动项已更新", isPresented: $bgShowMessage) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(bgMessage ?? "")
-        }
         .onReceive(NotificationCenter.default.publisher(for: .radarShowLogs)) { _ in
             showLogs = true
         }
@@ -350,9 +321,6 @@ struct MainWindow: View {
                 JunkPage()
             } else if current == .space {
                 SpacePage()
-            } else if current == .startup {
-                startupPage
-                    .onAppear { reloadBackgroundItems() }
             } else {
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -399,12 +367,6 @@ struct MainWindow: View {
         if current == .space { return "磁盘与分类占用概览，点开可看位置与释放方式" }
         if current == .installers { return "本机残留的安装包与应用旧版本备份" }
         if current == .duplicates { return "内容完全相同的文件，每组列出全部位置，比较后再决定删哪一份" }
-        if current == .startup {
-            if bgBusy { return "正在写入登录项数据库…" }
-            let orphan = bgItems.filter(\.isOrphan).count
-            if bgItems.isEmpty { return "需要在「完全磁盘访问权限」里勾选「应用搭」" }
-            return orphan > 0 ? "共 \(bgItems.count) 项 · \(orphan) 项已失效" : "共 \(bgItems.count) 项 · 全部有效"
-        }
         if engine.phase.isRunning { return "正在检查更新…" }
         guard let last = engine.lastCheck else {
             return "已扫描 \(engine.allApps.count) 个应用"
@@ -456,120 +418,6 @@ struct MainWindow: View {
             .scrollContentBackground(.hidden)
         }
     }
-
-    // MARK: - 启动项与扩展
-
-    private var orphanCount: Int { bgItems.filter(\.isOrphan).count }
-
-    private func reloadBackgroundItems() {
-        bgItems = BackgroundItemsDB.load()
-        bgLoaded = true
-    }
-
-    private func readBackgroundItems() async {
-        guard !bgBusy else { return }
-        bgBusy = true
-        let ok = await BackgroundItemsDB.prepareReadableCopy()
-        reloadBackgroundItems()
-        bgBusy = false
-        if !ok {
-            bgMessage = "管理员授权被取消，没有读取。"
-            bgShowMessage = true
-        } else if bgItems.isEmpty {
-            bgMessage = "数据库读出来是空的。"
-            bgShowMessage = true
-        }
-    }
-
-    private func resetBackgroundItems() async {
-        guard !bgBusy else { return }
-        bgBusy = true
-        let outcome = await BackgroundItemsDB.resetAll()
-        reloadBackgroundItems()
-        bgBusy = false
-        if outcome.ok {
-            bgMessage = "已经把系统里的后台项登记清空。重启后各应用会按需重新登记，需要的登录项请在各自应用里重新勾选。应用本身不会被删除。"
-        } else {
-            bgMessage = "重置失败：\(outcome.message)"
-        }
-        bgShowMessage = true
-    }
-
-    @ViewBuilder
-    private var startupPage: some View {
-        if !bgLoaded {
-            ProgressView()
-                .controlSize(.large)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if bgItems.isEmpty {
-            ContentUnavailableView {
-                Label("需要授权读取", systemImage: "lock.shield")
-            } description: {
-                Text("系统「登录项与扩展」数据库受保护。到「完全磁盘访问权限」里勾上「应用搭」，然后重新打开应用就能看到全部登录项。")
-            } actions: {
-                Button("打开完全磁盘访问权限") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
-                .controlSize(.large)
-                .buttonStyle(.borderedProminent)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            List {
-                Section {
-                    ForEach(bgItems) { item in
-                        BackgroundItemRow(item: item)
-                    }
-                } header: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("共 \(bgItems.count) 项后台登记，其中 \(bgItems.count - orphanCount) 项仍然有效")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 8)
-                }
-            }
-            .listStyle(.inset)
-            .scrollContentBackground(.hidden)
-            .contentMargins(.trailing, 18, for: .scrollContent)
-            .overlay {
-                if bgBusy {
-                    ProgressView()
-                        .controlSize(.large)
-                        .padding(26)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                resetBar
-            }
-        }
-    }
-
-    /// 底部条：逐条删除被系统保护封死，这里给唯一可行的官方手段
-    private var resetBar: some View {
-        HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("有删不掉的残留？")
-                    .font(.system(size: 13, weight: .medium))
-                Text("逐条改写登录项数据库已被系统完整性保护封死，只能整体重置后台项登记。")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            Spacer(minLength: 12)
-            Button("重置全部后台项") { bgConfirmReset = true }
-                .controlSize(.large)
-                .disabled(bgBusy)
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(.regularMaterial)
-        .overlay(alignment: .top) { Divider() }
-    }
-
 
     // MARK: - 卸载页
 
@@ -1133,71 +981,5 @@ private struct GlassCapsule: ViewModifier {
                 .background(.ultraThinMaterial, in: Capsule())
                 .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 0.8))
         }
-    }
-}
-
-struct BackgroundItemRow: View {
-    let item: BackgroundItem
-
-    private var icon: NSImage? {
-        guard let path = item.path else { return nil }
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { return nil }
-        return NSWorkspace.shared.icon(forFile: path)
-    }
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 13) {
-            Group {
-                if let icon {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .scaledToFit()
-                } else {
-                    Image(systemName: "gearshape")
-                        .resizable()
-                        .scaledToFit()
-                        .foregroundStyle(.secondary)
-                        .padding(7)
-                }
-            }
-            .frame(width: 40, height: 40)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(item.name)
-                        .font(.system(size: 15, weight: .semibold))
-                        .lineLimit(1)
-                    if item.isOrphan {
-                        Text("已失效")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(.red.opacity(0.12), in: Capsule())
-                    }
-                }
-                Text(subtitle)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-
-            Spacer(minLength: 16)
-
-            if let path = item.path, FileManager.default.fileExists(atPath: path) {
-                Button("打开位置") {
-                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-                }
-            }
-        }
-        .padding(.vertical, 14)
-    }
-
-    private var subtitle: String {
-        if item.isOrphan { return "\(item.kind) · 原位置已不存在" }
-        if let path = item.path { return "\(item.kind) · \(path)" }
-        return item.bundleId.isEmpty ? item.kind : "\(item.kind) · \(item.bundleId)"
     }
 }

@@ -130,7 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func resetSidebarOrderFromMenu(_ sender: Any?) {
-        UserDefaults.standard.set("updates,latest,uninstall,startup", forKey: "sidebarOrder")
+        UserDefaults.standard.set("updates,latest,uninstall", forKey: "sidebarOrder")
     }
 
     @objc private func toggleSidebarFromMenu(_ sender: Any?) {
