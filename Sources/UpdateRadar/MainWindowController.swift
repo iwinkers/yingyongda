@@ -11,6 +11,15 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     static let shared = MainWindowController()
     private var window: NSWindow?
 
+    /// 窗口大小与位置存在 UserDefaults 里的键名
+    private static let frameAutosaveName = "MainWindowFrame"
+
+    /// 还原出来的位置是否仍落在某块屏幕上（拔掉外接屏后不至于跑到看不见的地方）
+    private static func frameIsOnScreen(_ frame: NSRect) -> Bool {
+        let probe = NSRect(x: frame.minX + 40, y: frame.maxY - 40, width: 120, height: 40)
+        return NSScreen.screens.contains { $0.visibleFrame.intersects(probe) }
+    }
+
     private func trace(_ message: String) {
         let line = "[\(Date().formatted(date: .omitted, time: .standard))] \(message)\n"
         guard let data = line.data(using: .utf8) else { return }
@@ -54,7 +63,13 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         w.toolbar = toolbar
         w.setContentSize(NSSize(width: 1040, height: 700))
         w.minSize = NSSize(width: 920, height: 580)
-        w.center()
+        // 记住上次关闭时的窗口大小与位置；没有可用记录时才用默认尺寸并居中
+        let restored = w.setFrameUsingName(Self.frameAutosaveName)
+        w.setFrameAutosaveName(Self.frameAutosaveName)
+        if !restored || w.frame.width < w.minSize.width || w.frame.height < w.minSize.height || !Self.frameIsOnScreen(w.frame) {
+            w.setContentSize(NSSize(width: 1040, height: 700))
+            w.center()
+        }
         w.isReleasedWhenClosed = false
         w.isOpaque = true
         w.backgroundColor = .windowBackgroundColor
