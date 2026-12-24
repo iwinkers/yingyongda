@@ -156,6 +156,19 @@ struct MainWindow: View {
     // MARK: - 侧边栏
 
     private var sidebar: some View {
+        VStack(spacing: 0) {
+            appHeader
+            searchField
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            sidebarList
+        }
+        .navigationSplitViewColumnWidth(232)
+    }
+
+    /// 列表单独一层，品牌区不再挂在滚动视图的 safeAreaInset 上，
+    /// 避免列表出现滚动条 / 切页时把「应用搭」和红绿灯的间距带偏。
+    private var sidebarList: some View {
         List(selection: $filter) {
             ForEach(orderedKinds, id: \.self) { kind in
                 sideRow(kind)
@@ -168,15 +181,6 @@ struct MainWindow: View {
         }
         .listStyle(.sidebar)
         .contentMargins(.top, 2, for: .scrollContent)
-        .navigationSplitViewColumnWidth(232)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                appHeader
-                searchField
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-            }
-        }
     }
 
     private var orderedKinds: [FilterKind] {
