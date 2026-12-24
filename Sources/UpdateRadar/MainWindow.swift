@@ -394,6 +394,18 @@ struct MainWindow: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+            // 空间占用页的竖分隔线画在整页之上（含页头段），保证从上到下一条线画全
+            .overlay(alignment: .topLeading) {
+                if current == .space {
+                    Rectangle()
+                        .fill(Color(nsColor: .separatorColor))
+                        .frame(width: 1)
+                        .frame(maxHeight: .infinity)
+                        .offset(x: 380)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if engine.phase.isRunning {

@@ -429,9 +429,9 @@ struct SpacePage: View {
 
     var body: some View {
         HStack(spacing: 0) {
+            // 竖分隔线由外层（MainWindow.detailView）整页绘制，贯通到页头之上，避免只画下半截
             listPane
                 .frame(width: 380)
-            Divider()
             detailPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
