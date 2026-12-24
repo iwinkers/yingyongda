@@ -175,7 +175,7 @@ struct MainWindow: View {
                         }
                     } header: {
                         Text(group.title)
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                     }
                 }
             }
@@ -242,11 +242,11 @@ struct MainWindow: View {
     private func sideLabel(_ kind: FilterKind) -> some View {
         HStack(spacing: 9) {
             Image(systemName: kind.icon)
-                .font(.system(size: 15))
+                .font(.body)
                 .foregroundStyle(iconColor(kind))
                 .frame(width: 22)
             Text(kind.title)
-                .font(.system(size: 15))
+                .font(.body)
         }
         .padding(.vertical, 7)
     }
@@ -254,17 +254,17 @@ struct MainWindow: View {
     private var searchField: some View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 13.5, weight: .medium))
+                .font(.body)
                 .foregroundStyle(.secondary)
             TextField("搜索应用", text: $engine.searchText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 14))
+                .font(.body)
             if !engine.searchText.isEmpty {
                 Button {
                     engine.searchText = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
+                        .font(.body)
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
@@ -280,10 +280,10 @@ struct MainWindow: View {
             BrandIcon(size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text("应用搭")
-                    .font(.system(size: 19.5, weight: .semibold))
+                    .font(.system(.title2, weight: .semibold))
                 if !appVersionText.isEmpty {
                     Text(appVersionText)
-                        .font(.system(size: 12))
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
