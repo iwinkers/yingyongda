@@ -43,7 +43,6 @@ struct CleanListPage: View {
                     confirmTrash = true
                 }
                 .controlSize(.large)
-                .buttonStyle(.borderedProminent)
                 .disabled(selected.isEmpty || scanning)
             }
             .padding(.horizontal, 20)
@@ -218,7 +217,6 @@ struct DuplicatePage: View {
                     confirmTrash = true
                 }
                 .controlSize(.large)
-                .buttonStyle(.borderedProminent)
                 .disabled(selected.isEmpty || scanning)
             }
             .padding(.horizontal, 20)

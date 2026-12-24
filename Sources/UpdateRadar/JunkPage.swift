@@ -39,7 +39,6 @@ struct JunkPage: View {
                     confirmPurge = true
                 }
                 .controlSize(.large)
-                .buttonStyle(.borderedProminent)
                 .disabled(chosen.isEmpty || scanning)
             }
             .padding(.horizontal, 20)
