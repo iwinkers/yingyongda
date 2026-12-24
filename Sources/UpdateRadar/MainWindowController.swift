@@ -46,6 +46,12 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         w.titleVisibility = .visible
         w.titlebarAppearsTransparent = true
         w.toolbarStyle = .unified
+        // 常驻系统原生工具栏：标题栏高度恒定，红绿灯位置固定，同时提供系统原生的侧边栏开关
+        let toolbar = NSToolbar(identifier: "MainToolbar")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        w.toolbar = toolbar
         w.setContentSize(NSSize(width: 1040, height: 700))
         w.minSize = NSSize(width: 920, height: 580)
         w.center()
@@ -72,5 +78,40 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         trace("windowWillClose")
         window = nil
         NSApp.setActivationPolicy(.accessory)
+    }
+}
+
+
+// MARK: - 系统原生工具栏
+
+extension MainWindowController: NSToolbarDelegate {
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.toggleSidebar, .flexibleSpace]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.toggleSidebar, .flexibleSpace]
+    }
+
+    func toolbar(_ toolbar: NSToolbar,
+                 itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        guard itemIdentifier == .toggleSidebar else { return nil }
+        let item = NSToolbarItem(itemIdentifier: .toggleSidebar)
+        item.label = "侧边栏"
+        item.paletteLabel = "侧边栏"
+        item.toolTip = "隐藏或显示侧边栏"
+        let button = NSButton(
+            image: NSImage(systemSymbolName: "sidebar.leading", accessibilityDescription: "侧边栏")!,
+            target: self,
+            action: #selector(toggleSidebarFromToolbar(_:))
+        )
+        button.bezelStyle = .toolbar
+        item.view = button
+        return item
+    }
+
+    @objc private func toggleSidebarFromToolbar(_ sender: Any?) {
+        NotificationCenter.default.post(name: .radarToggleSidebar, object: nil)
     }
 }

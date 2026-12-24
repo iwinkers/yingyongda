@@ -163,8 +163,6 @@ struct MainWindow: View {
                 .padding(.bottom, 8)
             sidebarList
         }
-        .padding(.top, 52)
-        .ignoresSafeArea(.container, edges: .top)
         .navigationSplitViewColumnWidth(232)
     }
 
