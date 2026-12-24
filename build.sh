@@ -53,7 +53,16 @@ fi
 
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
-echo "▸ 签名（ad-hoc）…"
-codesign --force --deep --sign - "$APP" 2>&1 | sed 's/^/  /'
+# 用固定的开发者证书签名：ad-hoc 签名的 cdhash 每次构建都变，macOS 会当成新 App，
+# 文件夹（桌面 / 文稿 / 下载）等隐私授权每次更新后都要重新确认。
+# 换成 Apple Development 证书后，TCC 认的是「标识 + 团队」，重装不再重复询问。
+SIGN_ID="${RADAR_SIGN_ID:-Apple Development: iwinkers@icloud.com (6UDYWU594S)}"
+if security find-identity -v -p codesigning 2>/dev/null | grep -qF "$SIGN_ID"; then
+  echo "▸ 签名（${SIGN_ID}）…"
+  codesign --force --deep --sign "$SIGN_ID" "$APP" 2>&1 | sed 's/^/  /'
+else
+  echo "▸ 签名（ad-hoc，未找到开发者证书）…"
+  codesign --force --deep --sign - "$APP" 2>&1 | sed 's/^/  /'
+fi
 
 echo "✓ 打包完成：$(pwd)/$APP"
