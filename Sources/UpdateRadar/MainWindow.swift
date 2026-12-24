@@ -49,6 +49,29 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
+/// 侧边栏分组：原生 List 的小标题把入口分类，组内顺序仍可拖动
+enum SidebarGroup: String, CaseIterable {
+    case apps
+    case cleanup
+    case system
+
+    var title: String {
+        switch self {
+        case .apps: return "应用"
+        case .cleanup: return "清理"
+        case .system: return "系统"
+        }
+    }
+
+    func contains(_ kind: FilterKind) -> Bool {
+        switch self {
+        case .apps: return kind == .updates || kind == .latest
+        case .cleanup: return [.orphans, .junk, .space, .installers, .duplicates].contains(kind)
+        case .system: return kind == .startup
+        }
+    }
+}
+
 struct MainWindow: View {
     @ObservedObject var engine: UpdateEngine
     @State private var filter: FilterKind = MainWindow.initialFilter
@@ -170,17 +193,38 @@ struct MainWindow: View {
     /// 避免列表出现滚动条 / 切页时把「应用搭」和红绿灯的间距带偏。
     private var sidebarList: some View {
         List(selection: $filter) {
-            ForEach(orderedKinds, id: \.self) { kind in
-                sideRow(kind)
-            }
-            .onMove { source, destination in
-                var arr = orderedKinds
-                arr.move(fromOffsets: source, toOffset: destination)
-                sidebarOrder = arr.map(\.rawValue).joined(separator: ",")
+            ForEach(SidebarGroup.allCases, id: \.self) { group in
+                if !kinds(in: group).isEmpty {
+                    Section {
+                        ForEach(kinds(in: group), id: \.self) { kind in
+                            sideRow(kind)
+                        }
+                        .onMove { source, destination in
+                            move(group, from: source, to: destination)
+                        }
+                    } header: {
+                        Text(group.title)
+                            .font(.system(size: 11.5))
+                    }
+                }
             }
         }
         .listStyle(.sidebar)
         .contentMargins(.top, 2, for: .scrollContent)
+    }
+
+    private func kinds(in group: SidebarGroup) -> [FilterKind] {
+        orderedKinds.filter { group.contains($0) }
+    }
+
+    private func move(_ group: SidebarGroup, from source: IndexSet, to destination: Int) {
+        var arr = kinds(in: group)
+        arr.move(fromOffsets: source, toOffset: destination)
+        var all: [FilterKind] = []
+        for g in SidebarGroup.allCases {
+            all += (g == group) ? arr : kinds(in: g)
+        }
+        sidebarOrder = all.map(\.rawValue).joined(separator: ",")
     }
 
     private var orderedKinds: [FilterKind] {
