@@ -177,6 +177,209 @@ private struct CleanRow: View {
     }
 }
 
+// MARK: - 重复项（按组列出每份文件的位置，比较后再决定删哪一份）
+
+struct DuplicatePage: View {
+    @State private var groups: [Cleanup.DuplicateGroup] = []
+    @State private var selected = Set<String>()
+    @State private var scanning = false
+    @State private var confirmTrash = false
+    @State private var message: String?
+    @State private var showMessage = false
+
+    private var chosen: [CleanItem] {
+        groups.flatMap(\.files).filter { selected.contains($0.id) }
+    }
+    private var chosenSize: Int64 { chosen.reduce(0) { $0 + $1.size } }
+    private var releasable: Int64 { groups.reduce(0) { $0 + $1.extraSize } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                if scanning {
+                    ProgressView().controlSize(.small)
+                    Text("正在比对文件内容…")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(.secondary)
+                } else if groups.isEmpty {
+                    Text("正在查找内容完全相同的文件…")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("共 \(groups.count) 组 · 可释放 \(Cleanup.humanSize(releasable))")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(scanning ? "扫描中…" : "重新扫描") { scan() }
+                    .controlSize(.large)
+                    .disabled(scanning)
+                Button(selected.isEmpty ? "移到废纸篓" : "移到废纸篓（\(selected.count) 项 · \(Cleanup.humanSize(chosenSize))）") {
+                    confirmTrash = true
+                }
+                .controlSize(.large)
+                .buttonStyle(.borderedProminent)
+                .disabled(selected.isEmpty || scanning)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+
+            Divider()
+
+            if scanning && groups.isEmpty {
+                VStack(spacing: 12) {
+                    ProgressView().controlSize(.large)
+                    Text("正在比对桌面、下载、文稿里的文件内容…")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if groups.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "checkmark.seal")
+                        .font(.system(size: 40, weight: .light))
+                        .foregroundStyle(.secondary)
+                    Text("没有内容重复的文件")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(groups) { group in
+                            groupCard(group)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
+                }
+            }
+        }
+        .onAppear {
+            if groups.isEmpty && !scanning { scan() }
+        }
+        .alert("移到废纸篓？", isPresented: $confirmTrash) {
+            Button("取消", role: .cancel) {}
+            Button("移到废纸篓", role: .destructive) { trash() }
+        } message: {
+            Text("将把 \(chosen.count) 项（约 \(Cleanup.humanSize(chosenSize))）移到废纸篓，之后可在废纸篓里恢复。")
+        }
+        .alert("已清理", isPresented: $showMessage) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(message ?? "")
+        }
+    }
+
+    private func groupCard(_ group: Cleanup.DuplicateGroup) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(group.files.enumerated()), id: \.element.id) { index, file in
+                    fileRow(file, isKeeper: index == 0)
+                }
+            }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            HStack(spacing: 8) {
+                Text(group.files.first?.name ?? "")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(Cleanup.humanSize(group.size))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                Spacer()
+                Text("共 \(group.files.count) 份")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    private func fileRow(_ file: CleanItem, isKeeper: Bool) -> some View {
+        let isOn = selected.contains(file.id)
+        return HStack(spacing: 10) {
+            Button {
+                toggle(file)
+            } label: {
+                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 16))
+                    .foregroundStyle(isOn ? Color.accentColor : Color.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(isOn ? "取消选择" : "选中后随其他项一起移到废纸篓")
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(file.name)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if isKeeper {
+                        Text("默认保留这份")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text(Cleanup.tildePath(file.path))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            }
+            Spacer(minLength: 12)
+            Button("在访达中显示") {
+                NSWorkspace.shared.activateFileViewerSelecting([file.url])
+            }
+            .controlSize(.small)
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func toggle(_ item: CleanItem) {
+        if selected.contains(item.id) { selected.remove(item.id) } else { selected.insert(item.id) }
+    }
+
+    private func scan() {
+        guard !scanning else { return }
+        scanning = true
+        selected.removeAll()
+        Task.detached(priority: .userInitiated) {
+            let result = Cleanup.duplicateGroups()
+            await MainActor.run {
+                groups = result
+                selected.removeAll()
+                scanning = false
+            }
+        }
+    }
+
+    private func trash() {
+        let targets = chosen
+        guard !targets.isEmpty else { return }
+        scanning = true
+        Task.detached(priority: .userInitiated) {
+            let outcome = Cleanup.trash(targets)
+            await MainActor.run {
+                let ids = Set(targets.map(\.id))
+                groups = groups.compactMap { group in
+                    let left = group.files.filter { !ids.contains($0.id) }
+                    guard left.count > 1 else { return nil }
+                    return Cleanup.DuplicateGroup(id: group.id, size: group.size, files: left)
+                }
+                selected.removeAll()
+                scanning = false
+                message = "已移到废纸篓 \(outcome.count) 项，释放 \(Cleanup.humanSize(outcome.freed))。"
+                showMessage = true
+            }
+        }
+    }
+}
+
 // MARK: - 空间占用
 
 struct SpacePage: View {

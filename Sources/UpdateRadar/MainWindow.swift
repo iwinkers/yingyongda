@@ -301,8 +301,7 @@ struct MainWindow: View {
                 CleanListPage(hint: "正在查找安装包与旧版本备份…",
                               loader: { Cleanup.installersAndBackups() })
             } else if current == .duplicates {
-                CleanListPage(hint: "正在比对内容相同的文件，文件多时需要一会儿…",
-                              loader: { Cleanup.duplicates() })
+                DuplicatePage()
             } else if current == .junk {
                 JunkPage()
             } else if current == .space {
@@ -334,6 +333,11 @@ struct MainWindow: View {
                         }
                         .controlSize(.large)
                         .help("重新检查所有应用的更新")
+                    } else {
+                        // 每个页面都保留一个工具栏项，让标题栏高度恒定，红绿灯与品牌区不会随切页跳动
+                        Color.clear
+                            .frame(width: 24, height: 24)
+                            .accessibilityHidden(true)
                     }
                 }
             }
@@ -350,7 +354,7 @@ struct MainWindow: View {
         if current == .junk { return "应用缓存、日志、废纸篓与开发者文件，可一键清理" }
         if current == .space { return "磁盘与目录占用概览，可清理大文件" }
         if current == .installers { return "本机残留的安装包与应用旧版本备份" }
-        if current == .duplicates { return "内容完全相同的文件，每组只列可删的重复份" }
+        if current == .duplicates { return "内容完全相同的文件，每组列出全部位置，比较后再决定删哪一份" }
         if current == .startup {
             if bgBusy { return "正在写入登录项数据库…" }
             let orphan = bgItems.filter(\.isOrphan).count

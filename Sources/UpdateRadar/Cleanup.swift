@@ -16,6 +16,11 @@ struct CleanItem: Identifiable, Hashable, Codable {
 enum Cleanup {
     static let fm = FileManager.default
 
+    /// 把 /Users/xxx 缩成 ~，路径更短更好比较
+    static func tildePath(_ path: String) -> String {
+        (path as NSString).abbreviatingWithTildeInPath
+    }
+
     static func humanSize(_ bytes: Int64) -> String {
         let f = ByteCountFormatter()
         f.countStyle = .file
@@ -219,8 +224,18 @@ enum Cleanup {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    /// 在常用目录里找内容完全相同的文件，每组只列出「可删的重复份」，保留一份
-    static func duplicates() -> [CleanItem] {
+    /// 一组内容完全相同的文件，files[0] 是默认保留的那一份
+    struct DuplicateGroup: Identifiable, Hashable {
+        let id: String
+        let size: Int64
+        let files: [CleanItem]
+
+        /// 除保留项外，其余都能删，可释放的空间
+        var extraSize: Int64 { size * Int64(max(0, files.count - 1)) }
+    }
+
+    /// 在常用目录里找内容完全相同的文件，按组返回全部位置（含保留的那一份），方便逐份比较
+    static func duplicateGroups() -> [DuplicateGroup] {
         let home = fm.homeDirectoryForCurrentUser
         let roots = ["Desktop", "Downloads", "Documents", "Movies", "Music", "Pictures"]
             .map { home.appendingPathComponent($0) }
@@ -243,7 +258,7 @@ enum Cleanup {
             }
         }
 
-        var out: [CleanItem] = []
+        var out: [DuplicateGroup] = []
         for (size, urls) in bySize where urls.count > 1 {
             var byHash: [String: [URL]] = [:]
             for u in urls {
@@ -251,19 +266,27 @@ enum Cleanup {
                 guard !h.isEmpty else { continue }
                 byHash[h, default: []].append(u)
             }
-            for (_, group) in byHash where group.count > 1 {
+            for (digest, group) in byHash where group.count > 1 {
                 let sorted = group.sorted { $0.path < $1.path }
                 let keeper = sorted[0]
-                for u in sorted.dropFirst() {
-                    out.append(CleanItem(id: u.path,
-                                         name: u.lastPathComponent,
-                                         path: u.path,
-                                         size: size,
-                                         detail: "与「\(keeper.lastPathComponent)」相同 · 共 \(group.count) 份"))
+                let files = sorted.map { u in
+                    CleanItem(id: u.path,
+                              name: u.lastPathComponent,
+                              path: u.path,
+                              size: size,
+                              detail: "与「\(keeper.lastPathComponent)」相同 · 共 \(group.count) 份")
                 }
+                out.append(DuplicateGroup(id: digest + "|" + (sorted.first?.path ?? ""),
+                                          size: size,
+                                          files: files))
             }
         }
-        return out.sorted { $0.size > $1.size }
+        return out.sorted { $0.extraSize > $1.extraSize }
+    }
+
+    /// 只列出「可删的重复份」，保留一份（命令行等场景用）
+    static func duplicates() -> [CleanItem] {
+        duplicateGroups().flatMap { $0.files.dropFirst() }
     }
 
     // MARK: - 空间占用
