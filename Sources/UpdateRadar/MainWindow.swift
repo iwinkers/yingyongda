@@ -401,6 +401,8 @@ struct MainWindow: View {
                         .fill(Color(nsColor: .separatorColor))
                         .frame(width: 1)
                         .frame(maxHeight: .infinity)
+                        // 一直顶到窗口最上沿（穿过标题栏那一段），与侧边栏分隔线等高
+                        .ignoresSafeArea(.container, edges: .top)
                         .offset(x: 380)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
