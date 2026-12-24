@@ -386,6 +386,12 @@ enum Cleanup {
         var movable: Bool
         var icon: String
         var isFile: Bool = false
+        /// 可以在本页直接删除其内容
+        var deletable: Bool = false
+        /// 实际删除的位置（留空则清空 paths 里的内容）
+        var clearPaths: [String] = []
+        /// 删除确认里的额外说明
+        var deleteNote: String = ""
     }
 
     struct SpaceOverview: Codable {
@@ -465,17 +471,24 @@ enum Cleanup {
                        paths: [p("Library/Application Support/com.apple.wallpaper/aerials/videos"),
                                "/Library/Application Support/com.apple.idleassetsd/Customer"],
                        howTo: "「系统设置」 > 「墙纸」，换一张普通墙纸后系统会分批清除。",
-                       movable: false, icon: "play.rectangle"),
+                       movable: false, icon: "play.rectangle",
+                       deletable: true,
+                       deleteNote: "删掉后系统会在切换动态墙纸时重新下载，可省 1–2 GB。"),
             SpaceEntry(id: "messages", name: "「信息」附件", group: "媒体",
                        note: "由其自己的 App 或工具管理", size: 0,
                        paths: [p("Library/Messages/Attachments")],
                        howTo: "在「信息」里删除带大附件的会话，附件会随之清除。",
-                       movable: false, icon: "ellipsis.bubble"),
+                       movable: false, icon: "ellipsis.bubble",
+                       deletable: true,
+                       deleteNote: "旧会话里的大附件、图片将无法再打开，对话文字不受影响。"),
             SpaceEntry(id: "podcasts", name: "播客下载", group: "媒体",
                        note: "由其自己的 App 或工具管理", size: 0,
                        paths: [p("Library/Group Containers/243LU875E5.groups.com.apple.podcasts")],
                        howTo: "在「播客」里删除已下载的单集。",
-                       movable: false, icon: "dot.radiowaves.left.and.right"),
+                       movable: false, icon: "dot.radiowaves.left.and.right",
+                       deletable: true,
+                       clearPaths: [p("Library/Group Containers/243LU875E5.groups.com.apple.podcasts/Documents")],
+                       deleteNote: "只删已下载的音频，订阅列表与播放进度保留，需要时可在「播客」重新下载。"),
             SpaceEntry(id: "icloud", name: "iCloud 云盘", group: "云端储存空间",
                        note: "只清理本地下载，云端文件不动", size: 0,
                        paths: [p("Library/Mobile Documents")],
@@ -485,12 +498,16 @@ enum Cleanup {
                        note: "由系统与各 App 自行管理", size: 0,
                        paths: [p("Library/Caches")],
                        howTo: "删掉后 App 会自己重建，首次打开可能稍慢。",
-                       movable: true, icon: "chart.bar"),
+                       movable: true, icon: "chart.bar",
+                       deletable: true,
+                       deleteNote: "各 App 的缓存会自动重建，首次打开个别 App 可能稍慢。"),
             SpaceEntry(id: "cachesSandbox", name: "沙盒 App 缓存", group: "资源库",
                        note: "由系统与各 App 自行管理", size: 0,
                        paths: [p("Library/Containers")],
                        howTo: "各 App 沙盒内的缓存，删掉后会自动重建。",
-                       movable: true, icon: "chart.bar"),
+                       movable: true, icon: "chart.bar",
+                       deletable: true,
+                       deleteNote: "只清各 App 沙盒里的 Caches，App 的数据、登录状态不受影响。"),
             SpaceEntry(id: "cachesSystem", name: "App 缓存", group: "资源库",
                        note: "系统级缓存，需要管理员权限", size: 0,
                        paths: ["/Library/Caches"],
@@ -536,7 +553,8 @@ enum Cleanup {
                                       note: "\(folder) · 500 MB 以上", size: s,
                                       paths: [f.path],
                                       howTo: "确认不再需要后移到废纸篓，仍可从废纸篓恢复。",
-                                      movable: true, icon: "doc", isFile: true))
+                                      movable: true, icon: "doc", isFile: true,
+                                      deletable: true))
             }
         }
         r.entries.append(contentsOf: Array(big.sorted { $0.size > $1.size }.prefix(30)))
@@ -545,6 +563,63 @@ enum Cleanup {
         r.scannedAt = Date()
         saveSpaceOverviewCache(r)
         return r
+    }
+
+    /// 删除某个分类占用的内容，返回实际释放的字节数
+    static func clearSpaceEntry(_ e: SpaceEntry) -> (freed: Int64, failed: Int, error: String?) {
+        var freed: Int64 = 0
+        var failed = 0
+        var firstError: String?
+
+        func clearContents(of dir: URL) {
+            guard fm.fileExists(atPath: dir.path) else { return }
+            guard let kids = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
+                failed += 1
+                if firstError == nil { firstError = "没有权限访问 \(tildePath(dir.path))" }
+                return
+            }
+            for k in kids {
+                let bytes = size(of: k)
+                do {
+                    try fm.removeItem(at: k)
+                    freed += bytes
+                } catch {
+                    failed += 1
+                    if firstError == nil { firstError = error.localizedDescription }
+                }
+            }
+        }
+
+        // 单个大文件：进废纸篓，可恢复
+        if e.isFile {
+            let url = URL(fileURLWithPath: e.paths[0])
+            let bytes = size(of: url)
+            do {
+                try fm.trashItem(at: url, resultingItemURL: nil)
+                freed += bytes
+            } catch {
+                failed += 1
+                firstError = error.localizedDescription
+            }
+            return (freed, failed, firstError)
+        }
+
+        // 沙盒缓存：逐个容器的 Caches
+        if e.id == "cachesSandbox" {
+            let root = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Containers")
+            if let apps = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+                for app in apps {
+                    clearContents(of: app.appendingPathComponent("Data/Library/Caches"))
+                }
+            }
+            return (freed, failed, firstError)
+        }
+
+        let targets = e.clearPaths.isEmpty ? e.paths : e.clearPaths
+        for path in targets {
+            clearContents(of: URL(fileURLWithPath: path))
+        }
+        return (freed, failed, firstError)
     }
 
     // MARK: - 系统垃圾（缓存 / 日志 / 废纸篓 / 开发者缓存…）

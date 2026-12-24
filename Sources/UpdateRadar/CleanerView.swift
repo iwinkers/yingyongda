@@ -389,6 +389,9 @@ struct SpacePage: View {
     @State private var query = ""
     @State private var message: String?
     @State private var showMessage = false
+    @State private var pendingDelete: Cleanup.SpaceEntry?
+    @State private var showConfirm = false
+    @State private var deleting = false
 
     private var filtered: [Cleanup.SpaceEntry] {
         guard let r = report else { return [] }
@@ -427,6 +430,27 @@ struct SpacePage: View {
         } message: {
             Text(message ?? "")
         }
+        .confirmationDialog(confirmTitle, isPresented: $showConfirm, titleVisibility: .visible) {
+            Button(pendingDelete?.isFile == true ? "移到废纸篓" : "删除", role: .destructive) {
+                performDelete()
+            }
+            Button("取消", role: .cancel) { pendingDelete = nil }
+        } message: {
+            Text(confirmMessage)
+        }
+    }
+
+    private var confirmTitle: String {
+        guard let e = pendingDelete else { return "" }
+        return e.isFile ? "把「\(e.name)」移到废纸篓？" : "删除「\(e.name)」？"
+    }
+
+    private var confirmMessage: String {
+        guard let e = pendingDelete else { return "" }
+        var lines = ["将释放 \(Cleanup.humanSize(e.size))。"]
+        if !e.deleteNote.isEmpty { lines.append(e.deleteNote) }
+        if e.isFile { lines.append("文件会移到废纸篓，可以恢复。") }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: 左栏
@@ -618,9 +642,18 @@ struct SpacePage: View {
                             }
                         }
                     }
-                    if e.isFile {
-                        Button("移到废纸篓") { trashFile(e) }
+                    if e.deletable {
+                        HStack(spacing: 10) {
+                            Button(pendingButtonTitle(e)) {
+                                pendingDelete = e
+                                showConfirm = true
+                            }
                             .controlSize(.large)
+                            .disabled(deleting)
+                            if deleting {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal, 26)
@@ -655,7 +688,7 @@ struct SpacePage: View {
                     .font(.system(size: 21, weight: .semibold))
                 HStack(spacing: 6) {
                     pill(e.group)
-                    pill(e.movable ? "可清理" : "仅列出")
+                    pill(e.deletable ? "可清理" : "仅列出")
                 }
             }
             Spacer(minLength: 12)
@@ -739,15 +772,35 @@ struct SpacePage: View {
         }
     }
 
-    private func trashFile(_ e: Cleanup.SpaceEntry) {
-        let item = CleanItem(id: e.id, name: e.name, path: e.paths.first ?? e.id,
-                             size: e.size, detail: e.group)
+    private func pendingButtonTitle(_ e: Cleanup.SpaceEntry) -> String {
+        e.isFile ? "移到废纸篓…" : "删除「\(e.name)」…"
+    }
+
+    private func performDelete() {
+        guard let e = pendingDelete else { return }
+        pendingDelete = nil
+        deleting = true
+        scanning = true
         Task.detached(priority: .userInitiated) {
-            let outcome = Cleanup.trash([item])
+            let outcome = Cleanup.clearSpaceEntry(e)
+            let fresh = Cleanup.spaceOverview()
             await MainActor.run {
-                report?.entries.removeAll { $0.id == e.id }
-                if selectedID == e.id { selectedID = report?.entries.first?.id }
-                message = "已移到废纸篓，释放 \(Cleanup.humanSize(outcome.freed))。"
+                report = fresh
+                deleting = false
+                scanning = false
+                if selectedID == e.id || !fresh.entries.contains(where: { $0.id == selectedID }) {
+                    selectedID = fresh.entries.first?.id
+                }
+                var text: String
+                if outcome.freed > 0 {
+                    text = "已释放 \(Cleanup.humanSize(outcome.freed))。"
+                    if outcome.failed > 0 {
+                        text += "有 \(outcome.failed) 项未能删除" + (outcome.error.map { "：\($0)" } ?? "。")
+                    }
+                } else {
+                    text = outcome.error.map { "没有删除任何内容：\($0)" } ?? "没有可删除的内容。"
+                }
+                message = text
                 showMessage = true
             }
         }
