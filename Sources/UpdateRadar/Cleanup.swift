@@ -372,6 +372,181 @@ enum Cleanup {
         return report
     }
 
+    // MARK: - 空间占用（Peel 式分类：磁盘概览 + 分类条目 + 位置/释放方式）
+
+    struct SpaceEntry: Identifiable, Hashable, Codable {
+        var id: String
+        var name: String
+        var group: String
+        /// 列表里的副标题，例如「由其自己的 App 或工具管理」
+        var note: String
+        var size: Int64
+        var paths: [String]
+        var howTo: String
+        var movable: Bool
+        var icon: String
+        var isFile: Bool = false
+    }
+
+    struct SpaceOverview: Codable {
+        var total: Int64 = 0
+        var free: Int64 = 0
+        var purgeable: Int64 = 0
+        var used: Int64 = 0
+        var entries: [SpaceEntry] = []
+        var scannedAt: Date = .distantPast
+        /// 没有「完全磁盘访问权限」时，「信息」附件、播客下载、沙盒缓存读不到
+        var lacksDiskAccess: Bool = false
+    }
+
+    static var spaceOverviewCacheURL: URL {
+        Installer.supportDir.appendingPathComponent("overview.json")
+    }
+
+    static func loadSpaceOverviewCache() -> SpaceOverview? {
+        guard let d = try? Data(contentsOf: spaceOverviewCacheURL) else { return nil }
+        return try? JSONDecoder().decode(SpaceOverview.self, from: d)
+    }
+
+    static func saveSpaceOverviewCache(_ r: SpaceOverview) {
+        guard let d = try? JSONEncoder().encode(r) else { return }
+        try? fm.createDirectory(at: Installer.supportDir, withIntermediateDirectories: true)
+        try? d.write(to: spaceOverviewCacheURL, options: .atomic)
+    }
+
+    /// 沙盒 App 缓存：只累计各容器里的 Caches，不含 App 自己的用户数据
+    private static func sandboxCachesSize(_ home: URL) -> Int64 {
+        let root = home.appendingPathComponent("Library/Containers")
+        guard let apps = try? fm.contentsOfDirectory(at: root,
+                                                     includingPropertiesForKeys: [.isDirectoryKey]) else { return 0 }
+        var total: Int64 = 0
+        for app in apps {
+            let caches = app.appendingPathComponent("Data/Library/Caches")
+            if fm.fileExists(atPath: caches.path) { total += size(of: caches) }
+        }
+        return total
+    }
+
+    /// 磁盘容量：可用量取「重要用量」口径，与磁盘工具一致（含可清除部分）
+    static func volumeInfo(for url: URL) -> (total: Int64, free: Int64, purgeable: Int64) {
+        guard let v = try? url.resourceValues(forKeys: [.volumeTotalCapacityKey,
+                                                        .volumeAvailableCapacityForImportantUsageKey,
+                                                        .volumeAvailableCapacityKey]) else {
+            return (0, 0, 0)
+        }
+        let total = Int64(v.volumeTotalCapacity ?? 0)
+        let important = v.volumeAvailableCapacityForImportantUsage ?? 0
+        let plain = Int64(v.volumeAvailableCapacity ?? 0)
+        return (total, important, max(0, important - plain))
+    }
+
+    /// 完全磁盘访问权限探测：「信息」附件目录能列出内容即视为已授权
+    static func hasFullDiskAccess() -> Bool {
+        let probe = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Messages/Attachments")
+        guard fm.fileExists(atPath: probe.path) else { return true }
+        return (try? fm.contentsOfDirectory(atPath: probe.path)) != nil
+    }
+
+    static func spaceOverview() -> SpaceOverview {
+        var r = SpaceOverview()
+        let home = fm.homeDirectoryForCurrentUser
+
+        let info = volumeInfo(for: URL(fileURLWithPath: "/"))
+        r.total = info.total
+        r.free = info.free
+        r.purgeable = info.purgeable
+        r.used = max(0, r.total - r.free)
+
+        func p(_ rel: String) -> String { home.appendingPathComponent(rel).path }
+
+        var seeds: [SpaceEntry] = [
+            SpaceEntry(id: "aerials", name: "航拍墙纸", group: "媒体",
+                       note: "由其自己的 App 或工具管理", size: 0,
+                       paths: [p("Library/Application Support/com.apple.wallpaper/aerials/videos"),
+                               "/Library/Application Support/com.apple.idleassetsd/Customer"],
+                       howTo: "「系统设置」 > 「墙纸」，换一张普通墙纸后系统会分批清除。",
+                       movable: false, icon: "play.rectangle"),
+            SpaceEntry(id: "messages", name: "「信息」附件", group: "媒体",
+                       note: "由其自己的 App 或工具管理", size: 0,
+                       paths: [p("Library/Messages/Attachments")],
+                       howTo: "在「信息」里删除带大附件的会话，附件会随之清除。",
+                       movable: false, icon: "ellipsis.bubble"),
+            SpaceEntry(id: "podcasts", name: "播客下载", group: "媒体",
+                       note: "由其自己的 App 或工具管理", size: 0,
+                       paths: [p("Library/Group Containers/243LU875E5.groups.com.apple.podcasts")],
+                       howTo: "在「播客」里删除已下载的单集。",
+                       movable: false, icon: "dot.radiowaves.left.and.right"),
+            SpaceEntry(id: "icloud", name: "iCloud 云盘", group: "云端储存空间",
+                       note: "只清理本地下载，云端文件不动", size: 0,
+                       paths: [p("Library/Mobile Documents")],
+                       howTo: "「系统设置」 > Apple 账户 > iCloud > 点「优化 Mac 储存空间」。",
+                       movable: false, icon: "cloud"),
+            SpaceEntry(id: "cachesUser", name: "隐藏的 App 缓存", group: "资源库",
+                       note: "由系统与各 App 自行管理", size: 0,
+                       paths: [p("Library/Caches")],
+                       howTo: "删掉后 App 会自己重建，首次打开可能稍慢。",
+                       movable: true, icon: "chart.bar"),
+            SpaceEntry(id: "cachesSandbox", name: "沙盒 App 缓存", group: "资源库",
+                       note: "由系统与各 App 自行管理", size: 0,
+                       paths: [p("Library/Containers")],
+                       howTo: "各 App 沙盒内的缓存，删掉后会自动重建。",
+                       movable: true, icon: "chart.bar"),
+            SpaceEntry(id: "cachesSystem", name: "App 缓存", group: "资源库",
+                       note: "系统级缓存，需要管理员权限", size: 0,
+                       paths: ["/Library/Caches"],
+                       howTo: "系统级缓存，删除需要管理员权限，通常不必手动清理。",
+                       movable: false, icon: "chart.bar")
+        ]
+
+        // 各分类体积并行统计
+        var sizes = [Int64](repeating: 0, count: seeds.count)
+        let snapshot = seeds
+        DispatchQueue.concurrentPerform(iterations: snapshot.count) { i in
+            let e = snapshot[i]
+            if e.id == "cachesSandbox" {
+                sizes[i] = sandboxCachesSize(home)
+                return
+            }
+            var sum: Int64 = 0
+            for path in e.paths where fm.fileExists(atPath: path) {
+                sum += size(of: URL(fileURLWithPath: path))
+            }
+            sizes[i] = sum
+        }
+        for (i, e) in snapshot.enumerated() where sizes[i] > 0 {
+            var item = e
+            item.size = sizes[i]
+            r.entries.append(item)
+        }
+
+        // 大文件（≥500 MB，只看常用目录）
+        var big: [SpaceEntry] = []
+        for folder in ["Downloads", "Desktop", "Documents", "Movies"] {
+            let root = home.appendingPathComponent(folder)
+            guard let en = fm.enumerator(at: root,
+                                         includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+                                         options: [.skipsHiddenFiles, .skipsPackageDescendants],
+                                         errorHandler: { _, _ in true }) else { continue }
+            for case let f as URL in en {
+                guard let v = try? f.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                      v.isRegularFile == true else { continue }
+                let s = Int64(v.fileSize ?? 0)
+                guard s >= 500_000_000 else { continue }
+                big.append(SpaceEntry(id: f.path, name: f.lastPathComponent, group: "大文件",
+                                      note: "\(folder) · 500 MB 以上", size: s,
+                                      paths: [f.path],
+                                      howTo: "确认不再需要后移到废纸篓，仍可从废纸篓恢复。",
+                                      movable: true, icon: "doc", isFile: true))
+            }
+        }
+        r.entries.append(contentsOf: Array(big.sorted { $0.size > $1.size }.prefix(30)))
+
+        r.lacksDiskAccess = !hasFullDiskAccess()
+        r.scannedAt = Date()
+        saveSpaceOverviewCache(r)
+        return r
+    }
+
     // MARK: - 系统垃圾（缓存 / 日志 / 废纸篓 / 开发者缓存…）
 
     struct JunkCategory: Identifiable {

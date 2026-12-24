@@ -396,7 +396,7 @@ struct MainWindow: View {
         }
         if current == .orphans { return "已卸载应用残留的支持文件、缓存、偏好与容器" }
         if current == .junk { return "应用缓存、日志、废纸篓与开发者文件，可一键清理" }
-        if current == .space { return "磁盘与目录占用概览，可清理大文件" }
+        if current == .space { return "磁盘与分类占用概览，点开可看位置与释放方式" }
         if current == .installers { return "本机残留的安装包与应用旧版本备份" }
         if current == .duplicates { return "内容完全相同的文件，每组列出全部位置，比较后再决定删哪一份" }
         if current == .startup {

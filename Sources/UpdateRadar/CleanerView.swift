@@ -380,198 +380,374 @@ struct DuplicatePage: View {
     }
 }
 
-// MARK: - 空间占用
+// MARK: - 空间占用（磁盘概览 + 分类列表 + 详情，参考 Peel 的三栏结构）
 
 struct SpacePage: View {
-    @State private var report: Cleanup.SpaceReport?
+    @State private var report: Cleanup.SpaceOverview?
     @State private var scanning = false
-    @State private var selectedFiles = Set<String>()
-    @State private var confirmTrash = false
+    @State private var selectedID: String?
+    @State private var query = ""
     @State private var message: String?
     @State private var showMessage = false
 
-    private var chosen: [CleanItem] {
-        (report?.bigFiles ?? []).filter { selectedFiles.contains($0.id) }
+    private var filtered: [Cleanup.SpaceEntry] {
+        guard let r = report else { return [] }
+        let kw = query.trimmingCharacters(in: .whitespaces)
+        guard !kw.isEmpty else { return r.entries }
+        return r.entries.filter {
+            $0.name.localizedCaseInsensitiveContains(kw) || $0.group.localizedCaseInsensitiveContains(kw)
+        }
     }
-    private var chosenSize: Int64 { chosen.reduce(0) { $0 + $1.size } }
+
+    private var groupNames: [String] {
+        var out: [String] = []
+        for e in filtered where !out.contains(e.group) { out.append(e.group) }
+        return out
+    }
+
+    private var selected: Cleanup.SpaceEntry? {
+        guard let id = selectedID else { return nil }
+        return report?.entries.first { $0.id == id }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                if let r = report {
-                    ProgressView()
-                        .controlSize(.small)
-                        .opacity(scanning ? 1 : 0)
-                    Text("已用 \(Cleanup.humanSize(r.used)) · 可用 \(Cleanup.humanSize(r.free))\(scanning ? " · 更新中…" : "")")
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(.secondary)
-                } else if scanning {
-                    ProgressView().controlSize(.small)
-                    Text("正在统计磁盘占用…")
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button(scanning ? "统计中…" : "重新统计") { scan() }
-                    .controlSize(.large)
-                    .disabled(scanning)
-                Button(selectedFiles.isEmpty ? "删除大文件" : "删除大文件（\(selectedFiles.count) · \(Cleanup.humanSize(chosenSize))）") {
-                    confirmTrash = true
-                }
-                .controlSize(.large)
-                .buttonStyle(.borderedProminent)
-                .disabled(selectedFiles.isEmpty || scanning)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
-
+        HStack(spacing: 0) {
+            listPane
+                .frame(width: 380)
             Divider()
-
-            if let r = report, !scanning || !r.dirs.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        diskCard(r)
-                        dirsSection(r)
-                        bigFilesSection(r)
-                    }
-                    .padding(20)
-                }
-            } else {
-                VStack(spacing: 12) {
-                    ProgressView().controlSize(.large)
-                    Text("正在统计目录体积，稍等…")
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            detailPane
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .onAppear {
-            if report == nil {
-                report = Cleanup.loadSpaceCache()   // 先显示上次结果，避免空等
-            }
+            if report == nil { report = Cleanup.loadSpaceOverviewCache() }
             if !scanning { scan() }
         }
-        .alert("删除大文件？", isPresented: $confirmTrash) {
-            Button("取消", role: .cancel) {}
-            Button("移到废纸篓", role: .destructive) { trash() }
-        } message: {
-            Text("将把 \(chosen.count) 个文件（约 \(Cleanup.humanSize(chosenSize))）移到废纸篓。")
-        }
-        .alert("已清理", isPresented: $showMessage) {
+        .alert("已复制", isPresented: $showMessage) {
             Button("好", role: .cancel) {}
         } message: {
             Text(message ?? "")
         }
     }
 
-    private func diskCard(_ r: Cleanup.SpaceReport) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("磁盘")
-                    .font(.system(size: 16, weight: .semibold))
-                Spacer()
-                Text("\(Cleanup.humanSize(r.used)) / \(Cleanup.humanSize(r.total))")
+    // MARK: 左栏
+
+    private var listPane: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            diskHeader
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 12)
+
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                TextField("搜索空间占用", text: $query)
+                    .textFieldStyle(.plain)
                     .font(.system(size: 13.5))
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 9))
+            .padding(.horizontal, 18)
+            .padding(.bottom, 8)
+
+            if report?.lacksDiskAccess == true {
+                permissionHint
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 10)
+            }
+
+            Divider()
+
+            if filtered.isEmpty {
+                VStack(spacing: 12) {
+                    ProgressView().controlSize(.large)
+                        .opacity(scanning ? 1 : 0)
+                    Text(scanning ? "正在统计分类占用…" : "还没有可统计的项目")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(selection: $selectedID) {
+                    ForEach(groupNames, id: \.self) { group in
+                        Section {
+                            ForEach(filtered.filter { $0.group == group }) { e in
+                                row(e).tag(e.id)
+                            }
+                        } header: {
+                            Text(group)
+                                .font(.system(size: 11.5))
+                        }
+                    }
+                }
+                .listStyle(.inset)
+                .scrollContentBackground(.hidden)
+            }
+        }
+    }
+
+    private var permissionHint: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "lock.shield")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("「信息」附件、播客下载、沙盒缓存需要「完全磁盘访问权限」才能统计。")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("打开系统设置") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 11.5))
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var diskHeader: some View {
+        let total = report?.total ?? 0
+        let free = report?.free ?? 0
+        let used = report?.used ?? 0
+        let purgeable = report?.purgeable ?? 0
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(report == nil ? "—" : Cleanup.humanSize(free))
+                    .font(.system(size: 21, weight: .semibold))
+                    .monospacedDigit()
+                Text("可用")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Text("共 \(Cleanup.humanSize(total))")
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                Button {
+                    scan()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12))
+                }
+                .buttonStyle(.borderless)
+                .disabled(scanning)
+                .help("重新统计")
             }
-            ProgressView(value: r.total > 0 ? Double(r.used) / Double(r.total) : 0)
+            ProgressView(value: total > 0 ? Double(used) / Double(total) : 0)
                 .progressViewStyle(.linear)
+                .controlSize(.small)
+            HStack(spacing: 6) {
+                Text("已使用 \(Cleanup.humanSize(used))")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                if scanning {
+                    ProgressView().controlSize(.mini)
+                }
+                Spacer(minLength: 0)
+            }
+            if purgeable > 0 {
+                Text("可用空间中包含 \(Cleanup.humanSize(purgeable))，macOS 会在需要空间时清除这部分内容。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .padding(16)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private func dirsSection(_ r: Cleanup.SpaceReport) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("目录占用")
-                .font(.system(size: 16, weight: .semibold))
-            let maxSize = max(r.dirs.map(\.size).max() ?? 1, 1)
-            ForEach(r.dirs) { d in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(d.name).font(.system(size: 14))
-                        Spacer()
-                        Text(Cleanup.humanSize(d.size))
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
-                    ProgressView(value: Double(d.size) / Double(maxSize))
-                        .progressViewStyle(.linear)
-                        .tint(.accentColor)
+    private func row(_ e: Cleanup.SpaceEntry) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: e.icon)
+                .font(.system(size: 14))
+                .foregroundStyle(.secondary)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(e.name)
+                    .font(.system(size: 13.5))
+                    .lineLimit(1)
+                if !e.note.isEmpty {
+                    Text(e.note)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
+            Spacer(minLength: 8)
+            Text(Cleanup.humanSize(e.size))
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
         }
+        .padding(.vertical, 4)
     }
+
+    // MARK: 右栏
 
     @ViewBuilder
-    private func bigFilesSection(_ r: Cleanup.SpaceReport) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("大文件（500 MB 以上）")
-                .font(.system(size: 16, weight: .semibold))
-            if r.bigFiles.isEmpty {
-                Text("常用目录里没有超大文件")
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(r.bigFiles) { f in
-                    HStack(spacing: 12) {
-                        Button {
-                            if selectedFiles.contains(f.id) { selectedFiles.remove(f.id) }
-                            else { selectedFiles.insert(f.id) }
-                        } label: {
-                            Image(systemName: selectedFiles.contains(f.id) ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 17))
-                                .foregroundStyle(selectedFiles.contains(f.id) ? Color.accentColor : Color.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(f.name).font(.system(size: 14)).lineLimit(1)
-                            Text(f.path)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        Spacer(minLength: 12)
-                        Text(Cleanup.humanSize(f.size))
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
+    private var detailPane: some View {
+        if let e = selected {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    detailHeader(e)
+                    section("如何释放空间") {
+                        Text(e.howTo)
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.vertical, 4)
+                    section("位置") {
+                        VStack(alignment: .leading, spacing: 9) {
+                            ForEach(e.paths, id: \.self) { path in
+                                pathRow(path)
+                            }
+                        }
+                    }
+                    if e.isFile {
+                        Button("移到废纸篓") { trashFile(e) }
+                            .controlSize(.large)
+                    }
                 }
+                .padding(.horizontal, 26)
+                .padding(.vertical, 22)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else {
+            VStack(spacing: 8) {
+                Text("选择左侧项目")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+                Text("可以看到占用位置与释放方式")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func detailHeader(_ e: Cleanup.SpaceEntry) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            ZStack {
+                Circle()
+                    .fill(.quaternary.opacity(0.5))
+                    .frame(width: 62, height: 62)
+                Image(systemName: e.icon)
+                    .font(.system(size: 25))
+                    .foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 9) {
+                Text(e.name)
+                    .font(.system(size: 21, weight: .semibold))
+                HStack(spacing: 6) {
+                    pill(e.group)
+                    pill(e.movable ? "可清理" : "仅列出")
+                }
+            }
+            Spacer(minLength: 12)
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(Cleanup.humanSize(e.size))
+                    .font(.system(size: 20, weight: .semibold))
+                    .monospacedDigit()
+                Text("在这台 Mac 上")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
             }
         }
     }
+
+    private func pill(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2.5)
+            .background(.quaternary.opacity(0.45), in: Capsule())
+    }
+
+    private func section<Content: View>(_ title: String,
+                                        @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+            content()
+        }
+    }
+
+    private func pathRow(_ path: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "folder")
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+            Text(Cleanup.tildePath(path))
+                .font(.system(size: 12.5))
+                .textSelection(.enabled)
+                .lineLimit(2)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(path, forType: .string)
+                message = "已复制 \(Cleanup.tildePath(path))"
+                showMessage = true
+            } label: {
+                Image(systemName: "square.on.square")
+                    .font(.system(size: 12))
+            }
+            .buttonStyle(.borderless)
+            .help("复制路径")
+            Button {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            } label: {
+                Image(systemName: "arrow.right.circle")
+                    .font(.system(size: 12))
+            }
+            .buttonStyle(.borderless)
+            .help("在访达中显示")
+        }
+    }
+
+    // MARK: 动作
 
     private func scan() {
         guard !scanning else { return }
         scanning = true
-        selectedFiles.removeAll()
         Task.detached(priority: .userInitiated) {
-            let r = Cleanup.spaceReport()
+            let r = Cleanup.spaceOverview()
             await MainActor.run {
                 report = r
                 scanning = false
+                if selectedID == nil || !r.entries.contains(where: { $0.id == selectedID }) {
+                    selectedID = r.entries.first?.id
+                }
             }
         }
     }
 
-    private func trash() {
-        let targets = chosen
-        guard !targets.isEmpty else { return }
-        scanning = true
+    private func trashFile(_ e: Cleanup.SpaceEntry) {
+        let item = CleanItem(id: e.id, name: e.name, path: e.paths.first ?? e.id,
+                             size: e.size, detail: e.group)
         Task.detached(priority: .userInitiated) {
-            let outcome = Cleanup.trash(targets)
+            let outcome = Cleanup.trash([item])
             await MainActor.run {
-                let ids = Set(targets.map(\.id))
-                report?.bigFiles.removeAll { ids.contains($0.id) }
-                selectedFiles.removeAll()
-                scanning = false
-                message = "已删除 \(outcome.count) 个文件，释放 \(Cleanup.humanSize(outcome.freed))。"
+                report?.entries.removeAll { $0.id == e.id }
+                if selectedID == e.id { selectedID = report?.entries.first?.id }
+                message = "已移到废纸篓，释放 \(Cleanup.humanSize(outcome.freed))。"
                 showMessage = true
             }
         }
