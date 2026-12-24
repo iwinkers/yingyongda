@@ -84,6 +84,9 @@ struct MainWindow: View {
     }
     @State private var showLogs = false
     @State private var uninstallTarget: InstalledApp?
+    /// 点侧边栏版本号触发自身的更新检查：nil 时显示版本号，非 nil 时显示临时状态文字
+    @State private var selfCheckStatus: String?
+    @State private var selfChecking = false
     @Environment(\.controlActiveState) private var controlActiveState
 
     private var current: FilterKind { filter }
@@ -286,10 +289,21 @@ struct MainWindow: View {
                 Text("应用搭")
                     .font(.system(size: 19.5, weight: .semibold))
                 if !appVersionText.isEmpty {
-                    Text(appVersionText)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    Button {
+                        Task { await runSelfCheck() }
+                    } label: {
+                        Text(selfCheckStatus ?? appVersionText)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(selfChecking)
+                    .onHover { inside in
+                        if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                    }
+                    .help("点击检查「应用搭」自身更新")
                 }
             }
             Spacer(minLength: 0)
@@ -304,6 +318,55 @@ struct MainWindow: View {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
         if short.isEmpty { return build.isEmpty ? "" : build }
         return build.isEmpty ? short : "\(short) (\(build))"
+    }
+
+    /// 点侧边栏版本号：检查「应用搭」自身是否有新版本，按需下载安装
+    @MainActor
+    private func runSelfCheck() async {
+        guard !selfChecking else { return }
+        selfChecking = true
+        selfCheckStatus = "正在检查…"
+        let result = await SelfUpdate.check()
+
+        switch result {
+        case .newer(let version, let hasPackage):
+            guard hasPackage, let info = SelfUpdate.pendingRelease else {
+                selfCheckStatus = "发现 \(version)（无安装包）"
+                break
+            }
+            selfCheckStatus = "发现 \(version)"
+            let alert = NSAlert()
+            alert.messageText = "发现新版本 \(version)"
+            alert.informativeText = "当前的 \(SelfUpdate.currentVersion) 可以更新到 \(version)，是否立即下载安装？安装完成后「应用搭」会重新打开。"
+            alert.addButton(withTitle: "立即更新")
+            alert.addButton(withTitle: "稍后")
+            if alert.runModal() == .alertFirstButtonReturn {
+                do {
+                    engine.appendLog("开始更新应用搭自身到 \(version)")
+                    try await SelfUpdate.install(info) { phase in
+                        Task { @MainActor in self.selfCheckStatus = phase }
+                    }
+                    engine.appendLog("应用搭 \(version) 已就绪，正在重启")
+                    selfChecking = false
+                    NSApp.terminate(nil)
+                    return
+                } catch {
+                    selfCheckStatus = "更新失败"
+                    engine.appendLog("应用搭自更新失败：\(error.localizedDescription)")
+                }
+            }
+        case .upToDate:
+            selfCheckStatus = "已是最新"
+        case .noRelease:
+            selfCheckStatus = "暂无发布版本"
+        case .failed(let message):
+            selfCheckStatus = "检查失败"
+            engine.appendLog("检查应用搭更新失败：\(message)")
+        }
+
+        selfChecking = false
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        withAnimation(.easeInOut(duration: 0.15)) { selfCheckStatus = nil }
     }
 
     // MARK: - 详情
