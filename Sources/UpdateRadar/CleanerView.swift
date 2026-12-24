@@ -386,7 +386,6 @@ struct SpacePage: View {
     @State private var report: Cleanup.SpaceOverview?
     @State private var scanning = false
     @State private var selectedID: String?
-    @State private var query = ""
     @State private var message: String?
     @State private var showMessage = false
     @State private var pendingDelete: Cleanup.SpaceEntry?
@@ -394,12 +393,7 @@ struct SpacePage: View {
     @State private var deleting = false
 
     private var filtered: [Cleanup.SpaceEntry] {
-        guard let r = report else { return [] }
-        let kw = query.trimmingCharacters(in: .whitespaces)
-        guard !kw.isEmpty else { return r.entries }
-        return r.entries.filter {
-            $0.name.localizedCaseInsensitiveContains(kw) || $0.group.localizedCaseInsensitiveContains(kw)
-        }
+        report?.entries ?? []
     }
 
     private var groupNames: [String] {
@@ -457,38 +451,10 @@ struct SpacePage: View {
 
     private var listPane: some View {
         VStack(alignment: .leading, spacing: 0) {
-            diskHeader
-                .padding(.horizontal, 18)
-                .padding(.top, 14)
-                .padding(.bottom, 12)
-
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
-                TextField("搜索空间占用", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13.5))
-                if !query.isEmpty {
-                    Button {
-                        query = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 7)
-            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 9))
-            .padding(.horizontal, 18)
-            .padding(.bottom, 8)
-
             if report?.lacksDiskAccess == true {
                 permissionHint
                     .padding(.horizontal, 18)
+                    .padding(.top, 14)
                     .padding(.bottom, 10)
             }
 
@@ -544,55 +510,6 @@ struct SpacePage: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private var diskHeader: some View {
-        let total = report?.total ?? 0
-        let free = report?.free ?? 0
-        let used = report?.used ?? 0
-        let purgeable = report?.purgeable ?? 0
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(report == nil ? "—" : Cleanup.humanSize(free))
-                    .font(.system(size: 21, weight: .semibold))
-                    .monospacedDigit()
-                Text("可用")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                Text("共 \(Cleanup.humanSize(total))")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                Button {
-                    scan()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12))
-                }
-                .buttonStyle(.borderless)
-                .disabled(scanning)
-                .help("重新统计")
-            }
-            ProgressView(value: total > 0 ? Double(used) / Double(total) : 0)
-                .progressViewStyle(.linear)
-                .controlSize(.small)
-            HStack(spacing: 6) {
-                Text("已使用 \(Cleanup.humanSize(used))")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                if scanning {
-                    ProgressView().controlSize(.mini)
-                }
-                Spacer(minLength: 0)
-            }
-            if purgeable > 0 {
-                Text("可用空间中包含 \(Cleanup.humanSize(purgeable))，macOS 会在需要空间时清除这部分内容。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
     }
 
     private func row(_ e: Cleanup.SpaceEntry) -> some View {
