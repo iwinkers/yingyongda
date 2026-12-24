@@ -402,6 +402,28 @@ struct SpacePage: View {
         return out
     }
 
+    /// 列表行：分组标题与条目平铺在同一个 List 里，避免分区标题被固定并铺出底色
+    private enum SpaceRow: Identifiable {
+        case header(String)
+        case entry(Cleanup.SpaceEntry)
+
+        var id: String {
+            switch self {
+            case .header(let g): return "h:\(g)"
+            case .entry(let e): return "e:\(e.id)"
+            }
+        }
+    }
+
+    private var rows: [SpaceRow] {
+        var out: [SpaceRow] = []
+        for g in groupNames {
+            out.append(.header(g))
+            out.append(contentsOf: filtered.filter { $0.group == g }.map(SpaceRow.entry))
+        }
+        return out
+    }
+
     private var selected: Cleanup.SpaceEntry? {
         guard let id = selectedID else { return nil }
         return report?.entries.first { $0.id == id }
@@ -471,14 +493,18 @@ struct SpacePage: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(selection: $selectedID) {
-                    ForEach(groupNames, id: \.self) { group in
-                        Section {
-                            ForEach(filtered.filter { $0.group == group }) { e in
-                                row(e).tag(e.id)
-                            }
-                        } header: {
+                    ForEach(rows) { item in
+                        switch item {
+                        case .header(let group):
                             Text(group)
                                 .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                                .listRowInsets(EdgeInsets(top: 13, leading: 2, bottom: 2, trailing: 0))
+                                .selectionDisabled(true)
+                        case .entry(let e):
+                            row(e).tag(e.id)
                         }
                     }
                 }
