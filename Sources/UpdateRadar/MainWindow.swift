@@ -251,7 +251,7 @@ struct MainWindow: View {
                 .foregroundStyle(iconColor(kind))
                 .frame(width: 22)
             Text(kind.title)
-                .font(.system(size: 15, weight: .medium))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
         }
