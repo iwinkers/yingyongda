@@ -243,10 +243,12 @@ final class UpdateEngine: ObservableObject {
         async let storeAsync: StoreLookup? = storeLookup(app: app, skip: skipStore)
         async let sparkleAsync: AppcastEntry? = isMasApp ? nil : sparkleEntry(for: app)
         async let brewAsync: AppUpdate? = isMasApp ? nil : brewCandidate(app: app)
+        async let githubAsync: GHRelease? = isMasApp ? nil : githubRelease(for: app)
 
         let store = await storeAsync
         let sparkle = await sparkleAsync
         let brew = await brewAsync
+        let github = await githubAsync
 
         var candidates: [AppUpdate] = []
 
@@ -287,6 +289,23 @@ final class UpdateEngine: ObservableObject {
             ))
         }
 
+        if let github,
+           compareVersions(local: app.version, remote: github.version) == .newer {
+            let hasAsset = github.assetURL?.isEmpty == false
+            candidates.append(AppUpdate(
+                app: app,
+                latestVersion: github.version,
+                channel: .github,
+                storeID: nil,
+                caskToken: nil,
+                downloadURL: github.assetURL,
+                pageURL: github.pageURL,
+                canAutoInstall: hasAsset,
+                note: hasAsset ? "GitHub Release 直链，可自动下载安装" : "该 Release 没有安装包附件，需到 GitHub 手动下载",
+                releaseNotes: github.notes
+            ))
+        }
+
         guard !candidates.isEmpty else { return nil }
 
         candidates.sort { a, b in
@@ -304,10 +323,17 @@ final class UpdateEngine: ObservableObject {
     nonisolated static func channelPriority(_ c: UpdateChannel) -> Int {
         switch c {
         case .appStore: return 0
-        case .homebrew: return 1
-        case .sparkle: return 2
-        case .manual: return 3
+        case .github: return 1
+        case .homebrew: return 2
+        case .sparkle: return 3
+        case .manual: return 4
         }
+    }
+
+    /// 自研 App 从 GitHub Releases 检测版本
+    nonisolated static func githubRelease(for app: InstalledApp) async -> GHRelease? {
+        guard let repo = GitHubChecker.repo(for: app) else { return nil }
+        return await GitHubChecker.latest(repo: repo)
     }
 
     nonisolated static func sparkleEntry(for app: InstalledApp) async -> AppcastEntry? {
@@ -384,6 +410,8 @@ final class UpdateEngine: ObservableObject {
                 try await installFromHomebrew(update)
             case .sparkle:
                 try await installFromSparkle(update)
+            case .github:
+                try await installFromGitHub(update)
             case .manual:
                 if let page = update.pageURL, let url = URL(string: page) {
                     NSWorkspace.shared.open(url)
@@ -492,6 +520,27 @@ final class UpdateEngine: ObservableObject {
         guard let url = update.downloadURL else {
             throw InstallError.downloadFailed("缺少下载直链")
         }
+        _ = try await Installer.installArchive(
+            app: update.app,
+            downloadURL: url,
+            expectedVersion: update.latestVersion
+        ) { phase, fraction in
+            Task { @MainActor in
+                self.installs[update.id]?.phase = phase
+                self.installs[update.id]?.fraction = fraction
+            }
+        }
+    }
+
+    private func installFromGitHub(_ update: AppUpdate) async throws {
+        guard let url = update.downloadURL, !url.isEmpty else {
+            if let page = update.pageURL, let u = URL(string: page) {
+                NSWorkspace.shared.open(u)
+            }
+            installs[update.id]?.phase = "已打开 GitHub 页面"
+            throw InstallError.downloadFailed("该 Release 没有 dmg / zip 附件，已打开 GitHub 页面手动下载")
+        }
+        installs[update.id]?.phase = "正在下载 Release 附件…"
         _ = try await Installer.installArchive(
             app: update.app,
             downloadURL: url,

@@ -438,3 +438,156 @@ func plainText(fromHTML html: String) -> String {
     s = s.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
     return s
 }
+
+// MARK: - GitHub Releases（自研 App 的发布渠道）
+
+struct GHRelease: Codable {
+    let version: String
+    let pageURL: String
+    let notes: String?
+    let assetURL: String?
+}
+
+/// 自研 App 只在 GitHub 发 Release，没有 App Store / Sparkle / Homebrew 记录，
+/// 所以单独走一条通道：匿名读 /releases/latest，比对 tag 与本地版本。
+enum GitHubChecker {
+
+    /// bundle id → owner/repo。应用 Info.plist 里写了 GHUpdateRepo 时以 plist 为准
+    static let repos: [String: String] = [
+        "com.youngmister.shijing": "iwinkers/shijing",
+        "com.youngmister.radio": "iwinkers/radio-mac",
+        "com.iwinkers.siji": "iwinkers/siji-menubar",
+        "com.iwinkers.launchpad": "iwinkers/launchpad",
+        "com.shaonian.powerbar": "iwinkers/powerbar"
+    ]
+
+    /// 成功结果缓存 15 分钟：匿名 API 每小时只有 60 次，反复扫描很容易打满
+    private static let okTTL: TimeInterval = 900
+    /// 失败（限流 / 断网）只压 2 分钟，免得新版本被压住太久
+    private static let failTTL: TimeInterval = 120
+
+    private static let cacheURL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/UpdateRadar/github-cache.json")
+
+    private struct Entry: Codable {
+        var at: TimeInterval
+        var release: GHRelease?
+    }
+
+    private static var memory: [String: Entry]?
+    private static let lock = NSLock()
+
+    static func repo(for app: InstalledApp) -> String? {
+        if let custom = plistRepo(app.path), !custom.isEmpty { return custom }
+        return repos[app.bundleId]
+    }
+
+    /// 应用自己声明的仓库，便于以后新 App 零改动接入
+    private static func plistRepo(_ appURL: URL) -> String? {
+        let p = appURL.appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: p),
+              let dict = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any]
+        else { return nil }
+        return dict["GHUpdateRepo"] as? String
+    }
+
+    static func latest(repo: String) async -> GHRelease? {
+        if let hit = cached(repo) { return hit }
+        let release = await fetch(repo: repo)
+        remember(repo, release)
+        return release
+    }
+
+    // MARK: 缓存
+
+    private static func cached(_ repo: String) -> GHRelease? {
+        lock.lock()
+        if memory == nil { memory = loadDisk() }
+        let entry = memory?[repo]
+        lock.unlock()
+        guard let entry else { return nil }
+        let age = Date().timeIntervalSince1970 - entry.at
+        let ttl = entry.release == nil ? failTTL : okTTL
+        guard age >= 0, age < ttl else { return nil }
+        return entry.release
+    }
+
+    private static func remember(_ repo: String, _ release: GHRelease?) {
+        lock.lock()
+        if memory == nil { memory = loadDisk() }
+        memory?[repo] = Entry(at: Date().timeIntervalSince1970, release: release)
+        let snapshot = memory ?? [:]
+        lock.unlock()
+
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: cacheURL.deletingLastPathComponent().path) {
+            try? fm.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
+        if let data = try? JSONEncoder().encode(snapshot) {
+            try? data.write(to: cacheURL)
+        }
+    }
+
+    private static func loadDisk() -> [String: Entry] {
+        guard let data = try? Data(contentsOf: cacheURL),
+              let decoded = try? JSONDecoder().decode([String: Entry].self, from: data)
+        else { return [:] }
+        return decoded
+    }
+
+    // MARK: 网络
+
+    private static func fetch(repo: String) async -> GHRelease? {
+        guard let url = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 20
+        req.setValue("UpdateRadar/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+
+        guard let (data, resp) = try? await URLSession.shared.data(for: req) else { return nil }
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return nil }
+
+        // 草稿 / 预发布不会出现在 latest，这里再挡一次
+        if (json["draft"] as? Bool) == true { return nil }
+        if (json["prerelease"] as? Bool) == true { return nil }
+
+        let tag = (json["tag_name"] as? String) ?? ""
+        let version = tag
+            .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !version.isEmpty else { return nil }
+
+        var pick: String?
+        if let assets = json["assets"] as? [[String: Any]] {
+            let usable = assets.compactMap { a -> (String, String)? in
+                guard let n = (a["name"] as? String)?.lowercased(),
+                      let u = a["browser_download_url"] as? String else { return nil }
+                return (n, u)
+            }
+            // dmg 可直接挂载替换，其次 zip
+            pick = usable.first { $0.0.hasSuffix(".dmg") }?.1
+                ?? usable.first { $0.0.hasSuffix(".zip") }?.1
+        }
+
+        let body = ((json["body"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let notes = body.isEmpty ? nil : markdownPlainText(body)
+        let page = (json["html_url"] as? String) ?? "https://github.com/\(repo)/releases"
+
+        return GHRelease(version: version, pageURL: page, notes: notes, assetURL: pick)
+    }
+
+    /// Release 说明是 Markdown，转成详情页能看的纯文本
+    static func markdownPlainText(_ md: String) -> String {
+        var s = md
+        s = s.replacingOccurrences(of: "\r\n", with: "\n")
+        s = s.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: "\\*\\*|__|`", with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: "(?m)^\\s*#{1,6}\\s*", with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: "(?m)^\\s*[-*]\\s+", with: "• ", options: .regularExpression)
+        s = s.replacingOccurrences(of: "\\[([^\\]]+)\\]\\([^)]*\\)", with: "$1", options: .regularExpression)
+        s = s.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

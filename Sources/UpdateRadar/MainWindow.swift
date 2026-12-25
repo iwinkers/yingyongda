@@ -569,6 +569,7 @@ struct AppRowView: View {
         case .appStore: return "App Store"
         case .homebrew: return "Homebrew"
         case .sparkle: return "官网直更"
+        case .github: return "GitHub 发布"
         case .manual: return "需手动更新"
         }
     }

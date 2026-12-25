@@ -20,6 +20,7 @@ enum UpdateChannel: String, Codable, CaseIterable {
     case appStore = "App Store"
     case homebrew = "Homebrew"
     case sparkle = "官网直更"
+    case github = "GitHub"
     case manual = "需手动"
 
     var badgeColorHex: String {
@@ -27,6 +28,7 @@ enum UpdateChannel: String, Codable, CaseIterable {
         case .appStore: return "0A84FF"
         case .homebrew: return "F5A524"
         case .sparkle: return "30D158"
+        case .github: return "8E8E93"
         case .manual: return "8E8E93"
         }
     }
