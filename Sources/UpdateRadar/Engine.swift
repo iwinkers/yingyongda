@@ -302,7 +302,8 @@ final class UpdateEngine: ObservableObject {
                 pageURL: github.pageURL,
                 canAutoInstall: hasAsset,
                 note: hasAsset ? "GitHub Release 直链，可自动下载安装" : "该 Release 没有安装包附件，需到 GitHub 手动下载",
-                releaseNotes: github.notes
+                releaseNotes: github.notes,
+                assetSize: github.assetSize
             ))
         }
 
@@ -544,7 +545,8 @@ final class UpdateEngine: ObservableObject {
         _ = try await Installer.installArchive(
             app: update.app,
             downloadURL: url,
-            expectedVersion: update.latestVersion
+            expectedVersion: update.latestVersion,
+            expectedBytes: update.assetSize
         ) { phase, fraction in
             Task { @MainActor in
                 self.installs[update.id]?.phase = phase

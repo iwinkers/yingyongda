@@ -54,6 +54,8 @@ struct AppUpdate: Identifiable, Hashable {
     var releaseNotes: String? = nil
     /// Homebrew cask 提供的安装包校验值
     var sha256: String? = nil
+    /// 安装包字节数（GitHub Release 会给出，用于下载进度）
+    var assetSize: Int64? = nil
 
     static func == (lhs: AppUpdate, rhs: AppUpdate) -> Bool {
         lhs.app.id == rhs.app.id &&

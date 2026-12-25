@@ -168,20 +168,76 @@ enum CurlDownloader {
         lock.unlock()
     }
 
-    static func download(url: URL, to dest: URL, tag: String, progress: @escaping (Double) -> Void) async -> (ok: Bool, message: String) {
+    /// GitHub 的 release 附件会跳到 objects.githubusercontent.com，国内直连常年几十 KB/s 甚至断流，
+    /// 所以按「直连 → 镜像」顺序尝试，每个源都设最低速度，太慢就掐掉换下一个。
+    static func mirrorCandidates(for url: URL) -> [URL] {
+        let raw = url.absoluteString
+        guard raw.contains("github.com/"), raw.contains("/releases/download/") else { return [url] }
+        // 实测直连 objects.githubusercontent.com 只有几 KB/s，镜像能到 2 MB/s，所以镜像优先、直连兜底
+        let mirrors = [
+            "https://gh-proxy.com/",
+            "https://ghproxy.net/",
+            "https://ghfast.top/"
+        ]
+        var list: [URL] = []
+        for m in mirrors {
+            if let u = URL(string: m + raw) { list.append(u) }
+        }
+        list.append(url)
+        return list
+    }
+
+    static func download(url: URL, to dest: URL, tag: String, knownTotal: Int64? = nil, progress: @escaping (Double) -> Void) async -> (ok: Bool, message: String) {
+        let candidates = mirrorCandidates(for: url)
+        var lastMessage = ""
+        for (index, candidate) in candidates.enumerated() {
+            if isCancelled(tag) { return (false, "已取消") }
+            // 最后一个源不再卡速度，慢也让它慢慢下完
+            let isLast = index == candidates.count - 1
+            let result = await downloadOnce(
+                url: candidate,
+                to: dest,
+                tag: tag,
+                knownTotal: knownTotal,
+                progress: progress,
+                enforceSpeed: !isLast
+            )
+            if result.ok { return result }
+            if result.message == "已取消" || isCancelled(tag) { return (false, "已取消") }
+            lastMessage = result.message
+            if index < candidates.count - 1 {
+                InstallLog.write("下载换源 \(candidate.host ?? "?")\(candidate.path.prefix(40)) 失败，试下一个")
+            }
+        }
+        return (false, lastMessage.isEmpty ? "下载失败" : lastMessage)
+    }
+
+    private static func downloadOnce(
+        url: URL,
+        to dest: URL,
+        tag: String,
+        knownTotal: Int64?,
+        progress: @escaping (Double) -> Void,
+        enforceSpeed: Bool
+    ) async -> (ok: Bool, message: String) {
         try? FileManager.default.removeItem(at: dest)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-        process.arguments = [
+        var args = [
             "-L", "--fail", "--silent", "--show-error",
-            "--retry", "3", "--retry-delay", "2",
-            "--connect-timeout", "60",
+            "--retry", enforceSpeed ? "0" : "2", "--retry-delay", "2",
+            "--connect-timeout", "30",
             "--max-time", "2700",
             // 不少官网下载服务器（如哔哩哔哩 dl.hdslb.com）会直接拒绝空 UA 的请求，返回 403
             "-A", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
-            "-o", dest.path,
-            url.absoluteString
+            "-o", dest.path
         ]
+        if enforceSpeed {
+            // 低于 40 KB/s 持续 8 秒就当作这个源不通，交给下一个镜像
+            args += ["--speed-limit", "40960", "--speed-time", "8"]
+        }
+        args.append(url.absoluteString)
+        process.arguments = args
         let errPipe = Pipe()
         process.standardError = errPipe
 
@@ -192,7 +248,12 @@ enum CurlDownloader {
         }
         begin(tag: tag, process: process)
 
-        let total = await headContentLength(url: url)
+        let total: Int64?
+        if let knownTotal {
+            total = knownTotal
+        } else {
+            total = await headContentLength(url: url)
+        }
         while process.isRunning {
             try? await Task.sleep(nanoseconds: 400_000_000)
             if isCancelled(tag) { break }
@@ -209,7 +270,7 @@ enum CurlDownloader {
         if isCancelled(tag) { return (false, "已取消") }
 
         let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int64) ?? 0
-        InstallLog.write("下载 \(url.lastPathComponent) exit=\(process.terminationStatus) size=\(size)")
+        InstallLog.write("下载 \(url.host ?? "") \(url.lastPathComponent.prefix(40)) exit=\(process.terminationStatus) size=\(size)")
 
         let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
         let message = String(data: errData, encoding: .utf8) ?? ""
@@ -292,6 +353,7 @@ enum CurlDownloader {
         downloadURL: String,
         expectedVersion: String,
         expectedSHA256: String? = nil,
+        expectedBytes: Int64? = nil,
         report: @escaping (String, Double?) -> Void
     ) async throws -> String {
         // 1. 退出正在运行的实例
@@ -328,7 +390,7 @@ enum CurlDownloader {
         var lastError: String?
         for attempt in 1...3 {
             if CurlDownloader.isCancelled(app.id) { throw InstallError.cancelled }
-            let result = await CurlDownloader.download(url: url, to: archive, tag: app.id) { p in
+            let result = await CurlDownloader.download(url: url, to: archive, tag: app.id, knownTotal: expectedBytes) { p in
                 report("正在下载 \(expectedVersion)…", p)
             }
             if result.ok {

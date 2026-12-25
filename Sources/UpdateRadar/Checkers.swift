@@ -446,6 +446,7 @@ struct GHRelease: Codable {
     let pageURL: String
     let notes: String?
     let assetURL: String?
+    var assetSize: Int64? = nil
 }
 
 /// 自研 App 只在 GitHub 发 Release，没有 App Store / Sparkle / Homebrew 记录，
@@ -566,22 +567,25 @@ enum GitHubChecker {
         guard !version.isEmpty else { return nil }
 
         var pick: String?
+        var pickSize: Int64?
         if let assets = json["assets"] as? [[String: Any]] {
-            let usable = assets.compactMap { a -> (String, String)? in
+            let usable = assets.compactMap { a -> (String, String, Int64?)? in
                 guard let n = (a["name"] as? String)?.lowercased(),
                       let u = a["browser_download_url"] as? String else { return nil }
-                return (n, u)
+                return (n, u, (a["size"] as? NSNumber)?.int64Value)
             }
             // dmg 可直接挂载替换，其次 zip
-            pick = usable.first { $0.0.hasSuffix(".dmg") }?.1
-                ?? usable.first { $0.0.hasSuffix(".zip") }?.1
+            let chosen = usable.first { $0.0.hasSuffix(".dmg") }
+                ?? usable.first { $0.0.hasSuffix(".zip") }
+            pick = chosen?.1
+            pickSize = chosen?.2
         }
 
         let body = ((json["body"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let notes = body.isEmpty ? nil : markdownPlainText(body)
         let page = (json["html_url"] as? String) ?? "https://github.com/\(repo)/releases"
 
-        return GHRelease(version: version, pageURL: page, notes: notes, assetURL: pick)
+        return GHRelease(version: version, pageURL: page, notes: notes, assetURL: pick, assetSize: pickSize)
     }
 
     // MARK: 网页兜底（无 API 限流）
