@@ -590,14 +590,32 @@ enum GitHubChecker {
 
     // MARK: 网页兜底（无 API 限流）
 
+    /// 公共镜像：直连 github.com 不通时（国内常见），把原地址整段拼在镜像前缀后面
+    static let mirrorPrefixes = [
+        "https://gh-proxy.com/",
+        "https://ghproxy.net/"
+    ]
+
+    /// 先直连、再逐个镜像，取第一份 200 的文本
+    static func fetchText(_ urlString: String, timeout: TimeInterval = 20) async -> String? {
+        var candidates = [urlString]
+        candidates.append(contentsOf: mirrorPrefixes.map { $0 + urlString })
+        for candidate in candidates {
+            guard let u = URL(string: candidate) else { continue }
+            var req = URLRequest(url: u)
+            req.timeoutInterval = timeout
+            req.setValue("UpdateRadar/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
+            guard let (data, resp) = try? await URLSession.shared.data(for: req) else { continue }
+            guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { continue }
+            guard let text = String(data: data, encoding: .utf8), !text.isEmpty else { continue }
+            return text
+        }
+        return nil
+    }
+
     /// 完全走 html：releases.atom 拿 tag，expanded_assets 拿附件，不消耗 API 额度
     static func htmlRelease(repo: String, preferZip: Bool = false) async -> GHRelease? {
-        guard let feed = URL(string: "https://github.com/\(repo)/releases.atom") else { return nil }
-        var req = URLRequest(url: feed)
-        req.timeoutInterval = 20
-        req.setValue("UpdateRadar/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
-              let xml = String(data: data, encoding: .utf8),
+        guard let xml = await fetchText("https://github.com/\(repo)/releases.atom"),
               let start = xml.range(of: "<entry>"),
               let end = xml.range(of: "</entry>", range: start.upperBound..<xml.endIndex)
         else { return nil }
@@ -611,18 +629,12 @@ enum GitHubChecker {
 
         // 附件：GitHub 会在 expanded_assets 里给出下载直链
         var assetURL: String?
-        if let assetsPage = URL(string: "https://github.com/\(repo)/releases/expanded_assets/\(tag)") {
-            var aReq = URLRequest(url: assetsPage)
-            aReq.timeoutInterval = 20
-            aReq.setValue("UpdateRadar/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
-            if let (aData, _) = try? await URLSession.shared.data(for: aReq),
-               let html = String(data: aData, encoding: .utf8) {
-                let links = allMatches(##"href="(/[^"]*/releases/download/[^"]+)""##, in: html)
-                let dmgs = links.filter { $0.lowercased().hasSuffix(".dmg") }
-                let zips = links.filter { $0.lowercased().hasSuffix(".zip") }
-                let pick = preferZip ? (zips.first ?? dmgs.first) : (dmgs.first ?? zips.first)
-                if let pick { assetURL = "https://github.com" + pick }
-            }
+        if let html = await fetchText("https://github.com/\(repo)/releases/expanded_assets/\(tag)") {
+            let links = allMatches(##"href="(/[^"]*/releases/download/[^"]+)""##, in: html)
+            let dmgs = links.filter { $0.lowercased().hasSuffix(".dmg") }
+            let zips = links.filter { $0.lowercased().hasSuffix(".zip") }
+            let pick = preferZip ? (zips.first ?? dmgs.first) : (dmgs.first ?? zips.first)
+            if let pick { assetURL = "https://github.com" + pick }
         }
 
         var notes: String?

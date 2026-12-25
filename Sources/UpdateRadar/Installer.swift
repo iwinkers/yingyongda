@@ -174,11 +174,7 @@ enum CurlDownloader {
         let raw = url.absoluteString
         guard raw.contains("github.com/"), raw.contains("/releases/download/") else { return [url] }
         // 实测直连 objects.githubusercontent.com 只有几 KB/s，镜像能到 2 MB/s，所以镜像优先、直连兜底
-        let mirrors = [
-            "https://gh-proxy.com/",
-            "https://ghproxy.net/",
-            "https://ghfast.top/"
-        ]
+        let mirrors = GitHubChecker.mirrorPrefixes
         var list: [URL] = []
         for m in mirrors {
             if let u = URL(string: m + raw) { list.append(u) }

@@ -94,15 +94,19 @@ enum SelfUpdate {
             pendingRelease = nil
             return .upToDate(currentVersion)
         } catch {
-            return .failed(error.localizedDescription)
+            // 直连 api.github.com 不通（国内常见）时同样退到网页解析，别让检查直接失败
+            return await fallbackViaHTML(status: -1, reason: error.localizedDescription)
         }
     }
 
     /// API 不可用（限流 / 异常）时用网页解析兜底
-    private static func fallbackViaHTML(status: Int) async -> CheckResult {
+    private static func fallbackViaHTML(status: Int, reason: String? = nil) async -> CheckResult {
         guard let gh = await GitHubChecker.htmlRelease(repo: repo, preferZip: true),
               !gh.version.isEmpty
-        else { return .failed("GitHub 返回 \(status)") }
+        else {
+            if let reason { return .failed(reason) }
+            return .failed("GitHub 返回 \(status)")
+        }
 
         let info = SelfReleaseInfo(
             version: gh.version,
