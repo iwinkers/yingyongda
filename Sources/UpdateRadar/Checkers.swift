@@ -538,6 +538,12 @@ enum GitHubChecker {
     // MARK: 网络
 
     private static func fetch(repo: String) async -> GHRelease? {
+        // 匿名 API 每小时只有 60 次，打满后一律退到网页解析，避免又退回「已是最新」
+        if let api = await fetchViaAPI(repo: repo) { return api }
+        return await htmlRelease(repo: repo)
+    }
+
+    private static func fetchViaAPI(repo: String) async -> GHRelease? {
         guard let url = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else { return nil }
         var req = URLRequest(url: url)
         req.timeoutInterval = 20
@@ -576,6 +582,81 @@ enum GitHubChecker {
         let page = (json["html_url"] as? String) ?? "https://github.com/\(repo)/releases"
 
         return GHRelease(version: version, pageURL: page, notes: notes, assetURL: pick)
+    }
+
+    // MARK: 网页兜底（无 API 限流）
+
+    /// 完全走 html：releases.atom 拿 tag，expanded_assets 拿附件，不消耗 API 额度
+    static func htmlRelease(repo: String, preferZip: Bool = false) async -> GHRelease? {
+        guard let feed = URL(string: "https://github.com/\(repo)/releases.atom") else { return nil }
+        var req = URLRequest(url: feed)
+        req.timeoutInterval = 20
+        req.setValue("UpdateRadar/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let xml = String(data: data, encoding: .utf8),
+              let start = xml.range(of: "<entry>"),
+              let end = xml.range(of: "</entry>", range: start.upperBound..<xml.endIndex)
+        else { return nil }
+
+        let entry = String(xml[start.upperBound..<end.lowerBound])
+        guard let tagMatch = firstMatch(##"releases/tag/([^"#]+)"##, in: entry) else { return nil }
+        let tag = tagMatch
+        let version = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !version.isEmpty else { return nil }
+
+        // 附件：GitHub 会在 expanded_assets 里给出下载直链
+        var assetURL: String?
+        if let assetsPage = URL(string: "https://github.com/\(repo)/releases/expanded_assets/\(tag)") {
+            var aReq = URLRequest(url: assetsPage)
+            aReq.timeoutInterval = 20
+            aReq.setValue("UpdateRadar/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
+            if let (aData, _) = try? await URLSession.shared.data(for: aReq),
+               let html = String(data: aData, encoding: .utf8) {
+                let links = allMatches(##"href="(/[^"]*/releases/download/[^"]+)""##, in: html)
+                let dmgs = links.filter { $0.lowercased().hasSuffix(".dmg") }
+                let zips = links.filter { $0.lowercased().hasSuffix(".zip") }
+                let pick = preferZip ? (zips.first ?? dmgs.first) : (dmgs.first ?? zips.first)
+                if let pick { assetURL = "https://github.com" + pick }
+            }
+        }
+
+        var notes: String?
+        if let raw = firstMatch(#"<content type="html"[^>]*>([\s\S]*?)</content>"#, in: entry) {
+            let unescaped = raw
+                .replacingOccurrences(of: "&lt;", with: "<")
+                .replacingOccurrences(of: "&gt;", with: ">")
+                .replacingOccurrences(of: "&quot;", with: "\"")
+                .replacingOccurrences(of: "&#39;", with: "'")
+                .replacingOccurrences(of: "&amp;", with: "&")
+            let text = markdownPlainText(plainText(fromHTML: unescaped))
+            if !text.isEmpty { notes = String(text.prefix(1500)) }
+        }
+
+        return GHRelease(
+            version: version,
+            pageURL: "https://github.com/\(repo)/releases/tag/\(tag)",
+            notes: notes,
+            assetURL: assetURL
+        )
+    }
+
+    static func firstMatch(_ pattern: String, in text: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let ns = text as NSString
+        guard let m = re.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        if m.numberOfRanges > 1, m.range(at: 1).location != NSNotFound {
+            return ns.substring(with: m.range(at: 1))
+        }
+        return ns.substring(with: m.range)
+    }
+
+    static func allMatches(_ pattern: String, in text: String) -> [String] {
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let ns = text as NSString
+        return re.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { m in
+            m.numberOfRanges > 1 ? ns.substring(with: m.range(at: 1)) : ns.substring(with: m.range)
+        }
     }
 
     /// Release 说明是 Markdown，转成详情页能看的纯文本

@@ -57,7 +57,10 @@ enum SelfUpdate {
             let (data, resp) = try await URLSession.shared.data(for: req)
             guard let http = resp as? HTTPURLResponse else { return .failed("没有收到响应") }
             if http.statusCode == 404 { return .noRelease }
-            guard http.statusCode == 200 else { return .failed("GitHub 返回 \(http.statusCode)") }
+            guard http.statusCode == 200 else {
+                // 匿名 API 限流（403/429）时改走网页，别让自身更新直接失效
+                return await fallbackViaHTML(status: http.statusCode)
+            }
             guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
                 return .failed("返回内容格式异常")
             }
@@ -93,6 +96,26 @@ enum SelfUpdate {
         } catch {
             return .failed(error.localizedDescription)
         }
+    }
+
+    /// API 不可用（限流 / 异常）时用网页解析兜底
+    private static func fallbackViaHTML(status: Int) async -> CheckResult {
+        guard let gh = await GitHubChecker.htmlRelease(repo: repo, preferZip: true),
+              !gh.version.isEmpty
+        else { return .failed("GitHub 返回 \(status)") }
+
+        let info = SelfReleaseInfo(
+            version: gh.version,
+            pageURL: gh.pageURL,
+            zipURL: gh.assetURL,
+            notes: gh.notes
+        )
+        if compareVersions(local: currentVersion, remote: gh.version) == .newer {
+            pendingRelease = info
+            return .newer(version: gh.version, hasPackage: gh.assetURL != nil)
+        }
+        pendingRelease = nil
+        return .upToDate(currentVersion)
     }
 
     enum SelfInstallError: LocalizedError {
