@@ -846,7 +846,7 @@ struct AppRowView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Button("取消") { engine.cancel(update) }
-                            .buttonStyle(.bordered)
+                            .appButton()
                             .controlSize(.small)
                     }
                 } else if state.failed {
@@ -867,7 +867,7 @@ struct AppRowView: View {
                             engine.installs[update.id] = nil
                             Task { await engine.install(update) }
                         }
-                        .buttonStyle(.bordered)
+                        .appButton()
                         .controlSize(.small)
                     }
                 } else {
@@ -885,14 +885,14 @@ struct AppRowView: View {
                 Button("前往商店") {
                     Installer.openAppStoreUpdates()
                 }
-                .buttonStyle(.bordered)
+                .appButton()
                 .controlSize(.large)
                 .help(update.note ?? "打开 App Store 更新列表")
             } else if update.canAutoInstall {
                 Button("更新") {
                     Task { await engine.install(update) }
                 }
-                .buttonStyle(.borderedProminent)
+                .appProminentButton()
                 .controlSize(.large)
             } else {
                 Button("下载页") {
@@ -900,7 +900,7 @@ struct AppRowView: View {
                         NSWorkspace.shared.open(url)
                     }
                 }
-                .buttonStyle(.bordered)
+                .appButton()
                 .controlSize(.large)
                 .help(update.note ?? "打开下载页面")
             }
@@ -949,7 +949,7 @@ struct UninstallRow: View {
                 .frame(width: 88, alignment: .trailing)
 
             Button("卸载…") { onUninstall() }
-                .buttonStyle(.bordered)
+                .appButton()
                 .controlSize(.large)
                 .disabled(isSelf)
                 .help(isSelf ? "应用搭正在运行，不能卸载自己" : "卸载并清理残留")
@@ -1108,7 +1108,7 @@ struct UninstallSheet: View {
             Spacer(minLength: 0)
             if report != nil {
                 Button("完成") { dismiss() }
-                    .buttonStyle(.borderedProminent)
+                    .appProminentButton()
                     .controlSize(.large)
                     .keyboardShortcut(.defaultAction)
             } else {
@@ -1116,7 +1116,7 @@ struct UninstallSheet: View {
                     .controlSize(.large)
                     .disabled(running)
                 Button("卸载") { start() }
-                    .buttonStyle(.borderedProminent)
+                    .appProminentButton()
                     .tint(.red)
                     .controlSize(.large)
                     .disabled(running || items.isEmpty)
@@ -1159,7 +1159,7 @@ struct LogSheet: View {
                 }
                 Spacer()
                 Button("关闭") { dismiss() }
-                    .buttonStyle(.bordered)
+                    .appButton()
             }
             .padding(.horizontal, 20)
             .padding(.top, 18)
@@ -1223,12 +1223,17 @@ private struct SidebarRefreshButton: View {
 
     private var running: Bool { engine.phase.isRunning }
 
-    var body: some View {
-        Button {
-            guard !running else { return }
-            angle += 360
-            Task { await engine.checkAll() }
-        } label: {
+    @ViewBuilder
+    private var label: some View {
+        if #available(macOS 26.0, *) {
+            Image(systemName: "arrow.clockwise")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.secondary)
+                .rotationEffect(.degrees(angle))
+                .frame(width: 34, height: 34)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .contentShape(Circle())
+        } else {
             Image(systemName: "arrow.clockwise")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(.secondary)
@@ -1237,6 +1242,16 @@ private struct SidebarRefreshButton: View {
                 .background(Circle().fill(fill))
                 .overlay(Circle().strokeBorder(border, lineWidth: 0.9))
                 .contentShape(Circle())
+        }
+    }
+
+    var body: some View {
+        Button {
+            guard !running else { return }
+            angle += 360
+            Task { await engine.checkAll() }
+        } label: {
+            label
         }
         .buttonStyle(.plain)
         .focusable(false)
