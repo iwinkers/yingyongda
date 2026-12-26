@@ -170,10 +170,6 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("检查应用更新")
                             .font(.system(size: 13.5, weight: .semibold))
-                        Text("检查这台 Mac 上已安装的其他应用，不含「应用搭」自身。")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
                         Text(checkStatusText)
                             .font(.system(size: 12))
                             .foregroundStyle(.tertiary)
