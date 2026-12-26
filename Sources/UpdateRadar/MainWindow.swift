@@ -714,13 +714,15 @@ struct AppRowView: View {
                 }
 
                 if showDeveloper {
+                    // 名字长就折成两行，仍以列框居中；两行高度（约 32pt）低于图标区，不会把行撑高
                     Text(developerText ?? "—")
                         .font(.system(size: 13))
                         .foregroundStyle(developerText == nil ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.secondary))
-                        .lineLimit(1)
+                        .lineLimit(2)
                         .truncationMode(.tail)
-                        .frame(width: RowColumns.developer, alignment: .center)
                         .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: RowColumns.developer, alignment: .center)
                         .help(developerText ?? "取不到开发者信息")
                 }
 
