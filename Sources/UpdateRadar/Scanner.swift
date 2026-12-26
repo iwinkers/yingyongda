@@ -84,7 +84,7 @@ enum AppScanner {
         if bundleId.hasPrefix("com.apple.") && bundleId != "com.apple.dt.Xcode" {
             return nil
         }
-        if bundleId == "com.iwinkers.updateradar" { return nil }
+        // 「应用搭」自己也算一个可更新的应用（走 GitHub 发布，由 SelfUpdate 延迟替换自身）
 
         let name = (dict["CFBundleDisplayName"] as? String)
             ?? (dict["CFBundleName"] as? String)
