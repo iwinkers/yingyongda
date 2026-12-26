@@ -28,14 +28,26 @@ enum AppDeveloper {
     ]
 
     static func detect(_ app: InstalledApp) async -> String? {
-        if let signed = await signingName(app.path) { return signed }
+        let sign = await signing(app.path)
+        if let signed = sign.name { return signed }
         if isStoreApp(app.path) {
             if let artist = await AppStoreChecker.lookup(bundleId: app.bundleId)?.artistName,
                !artist.isEmpty {
                 return chineseOrder(artist)
             }
         }
-        return copyrightName(app.path, appName: app.name)
+        if let copyright = copyrightName(app.path, appName: app.name) { return copyright }
+        // 自研/开源直更的 App 常常是本地构建、没有签名也没有版权行，
+        // 这时用发布仓库的属主当开发者，比显示「—」有用
+        if let repo = GitHubChecker.repos[app.bundleId],
+           let owner = repo.split(separator: "/").first,
+           !owner.isEmpty {
+            return String(owner)
+        }
+        // ad-hoc 签名说明是这台机器上自己构建的产物，没有可读的开发者名
+        if sign.adhoc { return "本机构建" }
+        if sign.unsigned { return "未签名" }
+        return nil
     }
 
     /// ad-hoc 签名的应用没有开发者授权，退回 Info.plist 的版权行
@@ -72,16 +84,25 @@ enum AppDeveloper {
         )
     }
 
+    private struct SignInfo {
+        var name: String?
+        var adhoc = false
+        var unsigned = false
+    }
+
     /// codesign -dvv 会打印签名授权链，第一条非系统授权就是开发者
-    private static func signingName(_ url: URL) async -> String? {
+    private static func signing(_ url: URL) async -> SignInfo {
         let r = await Shell.run("/usr/bin/codesign", ["-dvv", url.path])
+        var info = SignInfo()
         for line in r.output.split(separator: "\n") {
             let text = line.trimmingCharacters(in: .whitespaces)
-            guard text.hasPrefix("Authority=") else { continue }
+            if text.hasPrefix("Signature=adhoc") { info.adhoc = true }
+            if text.contains("not signed at all") { info.unsigned = true }
+            guard info.name == nil, text.hasPrefix("Authority=") else { continue }
             let value = String(text.dropFirst("Authority=".count))
-            if let name = clean(value) { return name }
+            info.name = clean(value)
         }
-        return nil
+        return info
     }
 
     private static func clean(_ authority: String) -> String? {
@@ -95,6 +116,10 @@ enum AppDeveloper {
             name.removeSubrange(range)
         }
         name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 自签证书常把邮箱当名字，去掉域名更好读
+        if let at = name.firstIndex(of: "@"), at != name.startIndex {
+            name = String(name[..<at])
+        }
         // 只剩团队号的（Apple Development 常见）不算名字
         guard !name.isEmpty, name.contains(where: { $0.isLetter }) else { return nil }
         return chineseOrder(name)

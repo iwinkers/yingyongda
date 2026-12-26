@@ -261,7 +261,12 @@ final class UpdateEngine: ObservableObject {
 
     /// 补全开发者名字（查过的不再重复查，结果随缓存落盘）
     func resolveDevelopers(_ apps: [InstalledApp]) async {
-        let pending = apps.filter { developers[$0.id] == nil }
+        // 空串是「查过但取不到」的历史结果，允许重新查（例如补上了仓库属主回退）
+        let pending = apps.filter {
+            let cached = developers[$0.id] ?? ""
+            // 空串＝以前没查到；带 @ 的是旧规则留下的邮箱名，都重查一遍
+            return cached.isEmpty || cached.contains("@")
+        }
         guard !pending.isEmpty else { return }
         var index = 0
         while index < pending.count {
