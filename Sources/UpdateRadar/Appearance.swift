@@ -39,6 +39,8 @@ struct SettingsView: View {
     @ObservedObject var engine: UpdateEngine
     @AppStorage(WindowAppearance.key) private var opaqueBackground = false
     @AppStorage(WindowAppearance.sidebarKey) private var sidebarTransparency = 1.0
+    /// 发现更新时发系统通知
+    @AppStorage("notifyUpdates") private var notifyUpdates = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -143,6 +145,24 @@ struct SettingsView: View {
                     Toggle("", isOn: $engine.autoUpdateApps)
                         .toggleStyle(.switch)
                         .labelsHidden()
+                }
+                Divider()
+                HStack(alignment: .center, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("发现更新时通知")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text("有新版本时弹一条系统通知，点通知直接跳到「全部可更新」；同一个版本只提醒一次。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 12)
+                    Toggle("", isOn: $notifyUpdates)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .onChange(of: notifyUpdates) { _, value in
+                            if value { Notifier.shared.requestAuthorization() }
+                        }
                 }
                 Divider()
                 HStack(alignment: .center, spacing: 16) {

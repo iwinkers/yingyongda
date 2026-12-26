@@ -222,6 +222,9 @@ final class UpdateEngine: ObservableObject {
         saveCache()
         appendLog("检测完成：\(apps.count) 个应用，\(updates.count) 个可更新")
 
+        // 有新版本就发一条系统通知；自动更新开着时反正会自己装好，不再打扰
+        if !autoUpdateApps { Notifier.shared.updatesFound(updates) }
+
         // 包大小靠网络探测，不阻塞列表出现：先出结果，再逐条补上
         let pendingSizes = updates
         Task { await self.resolvePackageSizes(pendingSizes) }

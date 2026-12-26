@@ -68,6 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let idx = args.firstIndex(of: "--clean"), idx + 1 < args.count {
             Headless.clean(args[idx + 1])
         }
+        if args.contains("--health") {
+            Headless.health()
+        }
         if args.contains("--btm-list") {
             Headless.btmList()
         }
@@ -85,6 +88,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let dark = args.contains("--dark")
             Task { @MainActor in await PanelPreview.renderWindow(to: out, dark: dark) }
             return
+        }
+
+        Notifier.shared.bootstrap()
+        NotificationCenter.default.addObserver(forName: .radarOpenUpdates, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let engine = self.engine else { return }
+                MainWindow.pendingFilter = .updates
+                NSApp.activate(ignoringOtherApps: true)
+                MainWindowController.shared.show(engine: engine)
+                MainWindow.pendingFilter = nil
+            }
         }
 
         installAppMenu()

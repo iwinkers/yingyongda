@@ -14,6 +14,7 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
     case orphans
     case junk
     case space
+    case health
     case installers
     case duplicates
 
@@ -27,6 +28,7 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
         case .orphans: return "孤立文件"
         case .junk: return "系统垃圾"
         case .space: return "空间占用"
+        case .health: return "应用体检"
         case .installers: return "安装器与备份"
         case .duplicates: return "重复项"
         }
@@ -40,6 +42,7 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
         case .orphans: return "questionmark.folder"
         case .junk: return "trash"
         case .space: return "internaldrive"
+        case .health: return "stethoscope"
         case .installers: return "shippingbox"
         case .duplicates: return "square.on.square"
         }
@@ -61,7 +64,7 @@ enum SidebarGroup: String, CaseIterable {
     func contains(_ kind: FilterKind) -> Bool {
         switch self {
         case .apps: return kind == .updates || kind == .latest
-        case .cleanup: return [.orphans, .junk, .space, .installers, .duplicates].contains(kind)
+        case .cleanup: return [.orphans, .junk, .space, .health, .installers, .duplicates].contains(kind)
         }
     }
 }
@@ -77,6 +80,7 @@ struct MainWindow: View {
 
     /// 离屏渲染 / 调试时可用 `--filter uninstall` 指定打开的分组
     static var initialFilter: FilterKind {
+        if let pending = pendingFilter { return pending }
         let args = ProcessInfo.processInfo.arguments
         if let idx = args.firstIndex(of: "--filter"), idx + 1 < args.count,
            let kind = FilterKind(rawValue: args[idx + 1]) {
@@ -84,7 +88,12 @@ struct MainWindow: View {
         }
         return .updates
     }
+    /// 窗口还没建时先记下来，建好后直接落到这一页（点通知用）
+    static var pendingFilter: FilterKind?
+
     @State private var showLogs = false
+    /// 体检结果，侧栏计数和体检页共用一份
+    @StateObject private var health = HealthChecker()
     @State private var uninstallTarget: InstalledApp?
     /// 点侧边栏版本号触发自身的更新检查：nil 时显示版本号，非 nil 时显示临时状态文字
     /// 详情区实际宽度：窄窗时收起「类型 / 开发者」两列，避免应用名被挤断
@@ -100,6 +109,7 @@ struct MainWindow: View {
         case .updates: return engine.updates.count
         case .latest: return latestCount
         case .uninstall: return engine.allApps.count
+        case .health: return health.issues.count
         case .orphans, .junk, .space, .installers, .duplicates: return 0
         }
     }
@@ -145,6 +155,9 @@ struct MainWindow: View {
         .frame(minWidth: 900, minHeight: 580)
         .onReceive(NotificationCenter.default.publisher(for: .radarShowLogs)) { _ in
             showLogs = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .radarOpenUpdates)) { _ in
+            filter = .updates
         }
         .sheet(isPresented: $showLogs) {
             LogSheet(logs: engine.logs)
@@ -415,6 +428,8 @@ struct MainWindow: View {
                 DuplicatePage()
             } else if current == .junk {
                 JunkPage()
+            } else if current == .health {
+                HealthPage(checker: health)
             } else if current == .space {
                 SpacePage()
             } else {
@@ -475,6 +490,7 @@ struct MainWindow: View {
         if current == .orphans { return "已卸载应用残留的支持文件、缓存、偏好与容器" }
         if current == .junk { return "应用缓存、日志、废纸篓与开发者文件，可一键清理" }
         if current == .space { return "磁盘与分类占用概览，点开可看位置与释放方式" }
+        if current == .health { return "查架构、体积、签名、重复安装与长期未更新的应用" }
         if current == .installers { return "本机残留的安装包与应用旧版本备份" }
         if current == .duplicates { return "内容完全相同的文件，每组列出全部位置，比较后再决定删哪一份" }
         if engine.phase.isRunning { return "正在检查更新…" }

@@ -81,7 +81,8 @@ enum PanelPreview {
         WindowAppearance.apply(to: w)
         w.orderBack(nil)
 
-        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        let wait = Double(ProcessInfo.processInfo.environment["RENDER_WAIT"] ?? "") ?? 2.5
+        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
 
         guard let view = w.contentView,
               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {

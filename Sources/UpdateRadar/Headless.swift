@@ -3,6 +3,33 @@ import Foundation
 /// 命令行自检：`应用搭.app/Contents/MacOS/UpdateRadar --headless-check`
 /// 用于验证检测结果，不启动界面
 enum Headless {
+    /// 体检自检：`--health`，命令行跑一遍应用体检并打印结果
+    /// 注意：体检主体在 MainActor 上跑，主线程不能阻塞等待，这里用 RunLoop 轮流让出
+    static func health() -> Never {
+        var done = false
+        Task { @MainActor in
+            let apps = AppScanner.scan()
+            let checker = HealthChecker()
+            let started = Date()
+            await checker.run(apps: apps)
+            let cost = String(format: "%.1f", Date().timeIntervalSince(started))
+            print("扫描 \(apps.count) 个应用，体检 \(cost)s，发现 \(checker.issues.count) 项")
+            var lastKind: HealthIssue.Kind?
+            for issue in checker.issues {
+                if issue.kind != lastKind {
+                    print("\n[ \(issue.kind.title) ] \(issue.kind.advice)")
+                    lastKind = issue.kind
+                }
+                print("  · \(issue.app.name) — \(issue.detail)")
+            }
+            done = true
+        }
+        while !done {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        exit(0)
+    }
+
     /// 自更新自检：`--self-check`，只查 GitHub 上应用搭自己的最新版本
     static func selfCheck() -> Never {
         let sema = DispatchSemaphore(value: 0)
