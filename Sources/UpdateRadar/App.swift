@@ -37,6 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if args.contains("--headless-check") {
             Headless.run()
         }
+        if let idx = args.firstIndex(of: "--probe-size"), idx + 1 < args.count {
+            Headless.probeSize(args[idx + 1])
+        }
         if let idx = args.firstIndex(of: "--auto-test"), idx + 1 < args.count {
             Headless.autoTest(args[idx + 1])
         }

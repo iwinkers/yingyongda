@@ -212,6 +212,10 @@ final class UpdateEngine: ObservableObject {
         saveCache()
         appendLog("检测完成：\(apps.count) 个应用，\(updates.count) 个可更新")
 
+        // 包大小靠网络探测，不阻塞列表出现：先出结果，再逐条补上
+        let pendingSizes = updates
+        Task { await self.resolvePackageSizes(pendingSizes) }
+
         if autoUpdateApps { await runAutoUpdates() }
     }
 
@@ -240,6 +244,35 @@ final class UpdateEngine: ObservableObject {
         if !storeOnly.isEmpty {
             appendLog("自动更新：另有 \(storeOnly.count) 个需在 App Store 或官网手动更新")
         }
+    }
+
+    /// 补全每个更新的安装包字节数（GitHub 附件已带，其余 HEAD 探测；失败就不显示）
+    func resolvePackageSizes(_ list: [AppUpdate]) async {
+        let pending: [(id: String, url: String)] = list.compactMap { update in
+            guard update.displayBytes == nil,
+                  let url = update.downloadURL, !url.isEmpty else { return nil }
+            return (update.id, url)
+        }
+        guard !pending.isEmpty else { return }
+
+        var index = 0
+        while index < pending.count {
+            let upper = min(index + 6, pending.count)
+            let slice = Array(pending[index..<upper])
+            await withTaskGroup(of: (String, Int64?).self) { group in
+                for item in slice {
+                    group.addTask { (item.id, await PackageSize.resolve(item.url)) }
+                }
+                for await (id, bytes) in group {
+                    guard let bytes, bytes > 0 else { continue }
+                    if let i = updates.firstIndex(where: { $0.id == id }) {
+                        updates[i].packageSize = bytes
+                    }
+                }
+            }
+            index = upper
+        }
+        saveCache()
     }
 
     private static func loadMasIDs() async -> Set<String> {
@@ -305,7 +338,8 @@ final class UpdateEngine: ObservableObject {
                 // App Store 应用只能由商店自己安装，第三方无法静默替换，按钮统一走「去商店更新」
                 canAutoInstall: false,
                 note: isMasInstalled ? "App Store 应用，可一键打开商店更新列表" : "该应用不是在 App Store 下载的，需手动更新",
-                releaseNotes: store.releaseNotes
+                releaseNotes: store.releaseNotes,
+                packageSize: store.fileSize
             ))
         }
 
@@ -315,6 +349,7 @@ final class UpdateEngine: ObservableObject {
            !sparkle.shortVersion.isEmpty,
            compareVersions(local: app.version, remote: sparkle.shortVersion) == .newer {
             let hasDownload = sparkle.downloadURL != nil
+            let sparkleSize = await sizeOf(sparkle.downloadURL)
             candidates.append(AppUpdate(
                 app: app,
                 latestVersion: sparkle.shortVersion,
@@ -325,13 +360,21 @@ final class UpdateEngine: ObservableObject {
                 pageURL: nil,
                 canAutoInstall: hasDownload,
                 note: hasDownload ? "官网直链，可自动下载安装" : "仅检测到版本，需手动下载",
-                releaseNotes: sparkle.notes
+                releaseNotes: sparkle.notes,
+                packageSize: sparkleSize
             ))
         }
 
         if let github,
            compareVersions(local: app.version, remote: github.version) == .newer {
             let hasAsset = github.assetURL?.isEmpty == false
+            // API 被限流走网页兜底时拿不到附件字节数，这里补一次（?? 右边不能放 await）
+            let githubSize: Int64?
+            if let known = github.assetSize {
+                githubSize = known
+            } else {
+                githubSize = await sizeOf(github.assetURL)
+            }
             candidates.append(AppUpdate(
                 app: app,
                 latestVersion: github.version,
@@ -343,7 +386,7 @@ final class UpdateEngine: ObservableObject {
                 canAutoInstall: hasAsset,
                 note: hasAsset ? "GitHub Release 直链，可自动下载安装" : "该 Release 没有安装包附件，需到 GitHub 手动下载",
                 releaseNotes: github.notes,
-                assetSize: github.assetSize
+                assetSize: githubSize
             ))
         }
 
@@ -377,6 +420,12 @@ final class UpdateEngine: ObservableObject {
         return await GitHubChecker.latest(repo: repo)
     }
 
+    /// 顺带取一下安装包大小，取不到返回 nil（不显示）
+    nonisolated static func sizeOf(_ urlString: String?) async -> Int64? {
+        guard let urlString, !urlString.isEmpty else { return nil }
+        return await PackageSize.resolve(urlString)
+    }
+
     nonisolated static func sparkleEntry(for app: InstalledApp) async -> AppcastEntry? {
         guard let feed = app.feedURL, !feed.isEmpty else { return nil }
         return await SparkleChecker.latest(from: feed)
@@ -400,6 +449,7 @@ final class UpdateEngine: ObservableObject {
             guard isVersionJumpPlausible(local: app.version, remote: remote) else { return nil }
 
             let canAuto = !cask.isPkg && (cask.downloadURL?.isEmpty == false)
+            let caskSize = await sizeOf(cask.downloadURL)
             return AppUpdate(
                 app: app,
                 latestVersion: remote,
@@ -412,7 +462,8 @@ final class UpdateEngine: ObservableObject {
                 note: cask.isPkg
                     ? "安装包需要管理员密码，建议打开官网手动安装"
                     : (canAuto ? "官方安装包直链，可自动下载安装" : "未找到可直接下载的安装包"),
-                sha256: cask.sha256
+                sha256: cask.sha256,
+                packageSize: caskSize
             )
         }
         return nil
@@ -586,7 +637,7 @@ final class UpdateEngine: ObservableObject {
             app: update.app,
             downloadURL: url,
             expectedVersion: update.latestVersion,
-            expectedBytes: update.assetSize
+            expectedBytes: update.displayBytes
         ) { phase, fraction in
             Task { @MainActor in
                 self.installs[update.id]?.phase = phase

@@ -583,6 +583,14 @@ struct AppRowView: View {
         }
     }
 
+    /// 版本下面那行：软件类型 · 安装包大小（取不到的就不写）
+    private var metaLine: String? {
+        var parts: [String] = []
+        if let kind = AppKind.describe(row.app.path) { parts.append(kind) }
+        if let bytes = row.update?.displayBytes { parts.append(SizeText.of(bytes)) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
@@ -637,27 +645,34 @@ struct AppRowView: View {
 
     @ViewBuilder
     private var versionText: some View {
-        if let update = row.update {
-            HStack(spacing: 6) {
-                Text(row.app.version)
-                    .foregroundStyle(.secondary)
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.quaternary)
-                Text(update.latestVersion)
-                    .fontWeight(.medium)
-            }
-            .font(.system(size: 13.5))
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .frame(minWidth: 200, alignment: .trailing)
-        } else {
-            Text(row.app.version)
+        VStack(alignment: .trailing, spacing: 4) {
+            if let update = row.update {
+                HStack(spacing: 6) {
+                    Text(row.app.version)
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.quaternary)
+                    Text(update.latestVersion)
+                        .fontWeight(.medium)
+                }
                 .font(.system(size: 13.5))
-                .foregroundStyle(.tertiary)
                 .lineLimit(1)
-                .frame(minWidth: 200, alignment: .trailing)
+            } else {
+                Text(row.app.version)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+            if let metaLine {
+                Text(metaLine)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
         }
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(minWidth: 200, alignment: .trailing)
     }
 
     private func notesBlock(_ notes: String) -> some View {

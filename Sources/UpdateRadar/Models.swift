@@ -56,6 +56,15 @@ struct AppUpdate: Identifiable, Hashable {
     var sha256: String? = nil
     /// 安装包字节数（GitHub Release 会给出，用于下载进度）
     var assetSize: Int64? = nil
+    /// 更新包字节数（App Store 查询 / HEAD 探测得到，用于列表展示）
+    var packageSize: Int64? = nil
+
+    /// 展示用的包大小：GitHub 附件优先，其次探测值
+    var displayBytes: Int64? {
+        if let assetSize, assetSize > 0 { return assetSize }
+        if let packageSize, packageSize > 0 { return packageSize }
+        return nil
+    }
 
     static func == (lhs: AppUpdate, rhs: AppUpdate) -> Bool {
         lhs.app.id == rhs.app.id &&
@@ -136,6 +145,8 @@ struct CachedUpdate: Codable {
     let note: String?
     let releaseNotes: String?
     let sha256: String?
+    /// 更新包大小，重启后仍能显示
+    let packageSize: Int64?
 
     init(_ update: AppUpdate) {
         self.app = CachedApp(update.app)
@@ -149,6 +160,7 @@ struct CachedUpdate: Codable {
         self.note = update.note
         self.releaseNotes = update.releaseNotes
         self.sha256 = update.sha256
+        self.packageSize = update.displayBytes
     }
 
     var update: AppUpdate? {
@@ -164,7 +176,8 @@ struct CachedUpdate: Codable {
             canAutoInstall: canAutoInstall,
             note: note,
             releaseNotes: releaseNotes,
-            sha256: sha256
+            sha256: sha256,
+            packageSize: packageSize
         )
     }
 }

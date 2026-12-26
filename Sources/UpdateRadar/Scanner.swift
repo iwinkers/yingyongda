@@ -9,6 +9,7 @@ enum AppScanner {
     ]
 
     static func scan() -> [InstalledApp] {
+        AppKind.resetCache()   // 装完新版本后架构可能变了，每轮重读
         var found: [InstalledApp] = []
         var seenPaths = Set<String>()
 

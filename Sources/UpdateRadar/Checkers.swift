@@ -84,6 +84,8 @@ struct StoreLookup {
     let trackId: String
     let pageURL: String?
     let releaseNotes: String?
+    /// 商店包里记录的安装包字节数
+    let fileSize: Int64?
 }
 
 enum AppStoreChecker {
@@ -104,11 +106,15 @@ enum AppStoreChecker {
             let version = (first["version"] as? String) ?? ""
             guard !version.isEmpty else { continue }
             let trackId = (first["trackId"] as? Int).map(String.init) ?? ""
+            let fileSize = (first["fileSizeBytes"] as? String).flatMap { Int64($0) }
+                ?? (first["fileSizeBytes"] as? Int64)
+                ?? (first["fileSizeBytes"] as? NSNumber).map { $0.int64Value }
             return StoreLookup(
                 version: version,
                 trackId: trackId,
                 pageURL: first["trackViewUrl"] as? String,
-                releaseNotes: first["releaseNotes"] as? String
+                releaseNotes: first["releaseNotes"] as? String,
+                fileSize: fileSize
             )
         }
         return nil

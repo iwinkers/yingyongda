@@ -87,8 +87,24 @@ enum Headless {
                 let auto = u.canAutoInstall ? "自动" : "手动"
                 let token = u.caskToken.map { " token=\($0)" } ?? ""
                 let store = u.storeID.map { " id=\($0)" } ?? ""
-                print("[\(u.channel.rawValue)|\(auto)] \(u.app.name)  \(u.app.version) → \(u.latestVersion)\(store)\(token)")
+                let kind = AppKind.describe(u.app.path) ?? "?"
+                let size = u.displayBytes.map { SizeText.of($0) } ?? "-"
+                let url = u.downloadURL.map { " \($0)" } ?? ""
+                print("[\(u.channel.rawValue)|\(auto)] \(u.app.name)  \(u.app.version) → \(u.latestVersion)  [\(kind) \(size)]\(store)\(token)")
+                if !url.isEmpty { print("     包：\(url)") }
             }
+            sema.signal()
+        }
+        sema.wait()
+        exit(0)
+    }
+
+    /// 包大小探针：`--probe-size <下载地址>`，验证 HEAD / 镜像兜底能否拿到字节数
+    static func probeSize(_ urlString: String) -> Never {
+        let sema = DispatchSemaphore(value: 0)
+        Task {
+            let size = await PackageSize.resolve(urlString)
+            print(size.map { "大小：\($0) 字节（\(SizeText.of($0))）" } ?? "大小：取不到")
             sema.signal()
         }
         sema.wait()
@@ -290,7 +306,8 @@ extension Headless {
         print("共 \(apps.count) 个应用（其中 iOS 应用 \(ios.count) 个）")
         for a in apps {
             let tag = AppScanner.isIOSWrapper(a.path) ? "iOS" : "mac"
-            print("  [\(tag)] \(a.name)  \(a.bundleId)  \(a.version)  \(a.path.path)")
+            let kind = AppKind.describe(a.path) ?? "?"
+            print("  [\(tag)] \(a.name)  \(a.bundleId)  \(a.version)  \(kind)  \(a.path.path)")
         }
         exit(0)
     }
