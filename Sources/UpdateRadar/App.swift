@@ -52,6 +52,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if args.contains("--headless-feeds") {
             Headless.feeds()
         }
+        if let idx = args.firstIndex(of: "--render-settings"), idx + 1 < args.count {
+            let out = args[idx + 1]
+            Task { @MainActor in await PanelPreview.renderSettings(to: out) }
+        }
         if args.contains("--self-check") {
             Headless.selfCheck()
         }
@@ -165,11 +169,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set("updates,latest,uninstall", forKey: "sidebarOrder")
     }
 
+    @objc private func openSettingsFromMenu(_ sender: Any?) {
+        SettingsWindowController.shared.show()
+    }
+
     @objc private func toggleSidebarFromMenu(_ sender: Any?) {
         NotificationCenter.default.post(name: .radarToggleSidebar, object: nil)
     }
 
-    /// 只保留必需的应用菜单（无「设置…」），窗口菜单提供关闭
+    /// 应用菜单：关于 / 自动更新应用 / 设置… / 隐藏 / 退出
     private func installAppMenu() {
         let mainMenu = NSMenu()
 
@@ -186,6 +194,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         autoItem.target = self
         autoItem.state = (UserDefaults.standard.bool(forKey: "autoUpdateApps")) ? .on : .off
         appMenu.addItem(autoItem)
+        let settingsItem = NSMenuItem(title: "设置…",
+                                      action: #selector(openSettingsFromMenu(_:)),
+                                      keyEquivalent: ",")
+        settingsItem.target = self
+        appMenu.addItem(settingsItem)
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "隐藏应用搭", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())

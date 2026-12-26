@@ -35,6 +35,28 @@ enum PanelPreview {
         NSApp.terminate(nil)
     }
 
+    /// 调试用：把设置窗口渲染成 PNG
+    /// 用法：UpdateRadar --render-settings /tmp/settings.png
+    @MainActor
+    static func renderSettings(to path: String) async {
+        let host = NSHostingView(rootView: SettingsView())
+        host.frame = NSRect(x: 0, y: 0, width: 560, height: 150)
+        host.layoutSubtreeIfNeeded()
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
+            print("render failed: no bitmap rep")
+            NSApp.terminate(nil)
+            return
+        }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        if let data = rep.representation(using: .png, properties: [:]) {
+            try? data.write(to: URL(fileURLWithPath: path))
+            print("rendered settings \(path)")
+        }
+        NSApp.terminate(nil)
+    }
+
     /// 调试用：把主窗口离屏渲染成 PNG
     /// 用法：UpdateRadar --render-window /tmp/window.png
     @MainActor
@@ -55,6 +77,7 @@ enum PanelPreview {
         w.titleVisibility = .hidden
         w.titlebarAppearsTransparent = true
         w.setFrame(NSRect(x: 0, y: 0, width: rw, height: rh), display: true)
+        WindowAppearance.apply(to: w)
         w.orderBack(nil)
 
         try? await Task.sleep(nanoseconds: 2_500_000_000)

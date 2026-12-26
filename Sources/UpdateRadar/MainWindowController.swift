@@ -85,8 +85,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             w.center()
         }
         w.isReleasedWhenClosed = false
-        w.isOpaque = true
-        w.backgroundColor = .windowBackgroundColor
+        WindowAppearance.apply(to: w)
         w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         w.delegate = self
         window = w

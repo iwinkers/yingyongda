@@ -402,6 +402,8 @@ struct MainWindow: View {
                         .task(id: proxy.size.width) { detailWidth = proxy.size.width }
                 }
             )
+            // 主内容区始终铺自己的底色：窗口透明时只有侧栏透桌面，正文不会和壁纸叠在一起
+            .background(Color(nsColor: .windowBackgroundColor))
             // 空间占用页的竖分隔线画在整页之上（含页头段），保证从上到下一条线画全
             .overlay(alignment: .topLeading) {
                 if current == .space {
