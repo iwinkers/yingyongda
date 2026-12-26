@@ -526,7 +526,7 @@ final class UpdateEngine: ObservableObject {
         InstallLog.write("⏹ 用户取消了 \(update.app.name) 的下载")
     }
 
-    func install(_ update: AppUpdate) async {
+    func install(_ update: AppUpdate, interactive: Bool = true) async {
         if let state = installs[update.id], !state.finished { return }
 
         Installer.CurlDownloader.reset(update.app.id)
@@ -541,11 +541,11 @@ final class UpdateEngine: ObservableObject {
                 try await installFromAppStore(update)
                 return
             case .homebrew:
-                try await installFromHomebrew(update)
+                try await installFromHomebrew(update, allowAdmin: interactive)
             case .sparkle:
-                try await installFromSparkle(update)
+                try await installFromSparkle(update, allowAdmin: interactive)
             case .github:
-                try await installFromGitHub(update)
+                try await installFromGitHub(update, allowAdmin: interactive)
             case .manual:
                 if let page = update.pageURL, let url = URL(string: page) {
                     NSWorkspace.shared.open(url)
@@ -632,7 +632,7 @@ final class UpdateEngine: ObservableObject {
         Installer.openAppStoreUpdates()
     }
 
-    private func installFromHomebrew(_ update: AppUpdate) async throws {
+    private func installFromHomebrew(_ update: AppUpdate, allowAdmin: Bool) async throws {
         guard let url = update.downloadURL, !url.isEmpty else {
             throw InstallError.downloadFailed("缺少官方安装包地址")
         }
@@ -641,7 +641,8 @@ final class UpdateEngine: ObservableObject {
             app: update.app,
             downloadURL: url,
             expectedVersion: update.latestVersion,
-            expectedSHA256: update.sha256
+            expectedSHA256: update.sha256,
+            allowAdmin: allowAdmin
         ) { phase, fraction in
             Task { @MainActor in
                 self.installs[update.id]?.phase = phase
@@ -650,14 +651,15 @@ final class UpdateEngine: ObservableObject {
         }
     }
 
-    private func installFromSparkle(_ update: AppUpdate) async throws {
+    private func installFromSparkle(_ update: AppUpdate, allowAdmin: Bool) async throws {
         guard let url = update.downloadURL else {
             throw InstallError.downloadFailed("缺少下载直链")
         }
         _ = try await Installer.installArchive(
             app: update.app,
             downloadURL: url,
-            expectedVersion: update.latestVersion
+            expectedVersion: update.latestVersion,
+            allowAdmin: allowAdmin
         ) { phase, fraction in
             Task { @MainActor in
                 self.installs[update.id]?.phase = phase
@@ -666,7 +668,7 @@ final class UpdateEngine: ObservableObject {
         }
     }
 
-    private func installFromGitHub(_ update: AppUpdate) async throws {
+    private func installFromGitHub(_ update: AppUpdate, allowAdmin: Bool) async throws {
         guard let url = update.downloadURL, !url.isEmpty else {
             if let page = update.pageURL, let u = URL(string: page) {
                 NSWorkspace.shared.open(u)
@@ -679,7 +681,8 @@ final class UpdateEngine: ObservableObject {
             app: update.app,
             downloadURL: url,
             expectedVersion: update.latestVersion,
-            expectedBytes: update.displayBytes
+            expectedBytes: update.displayBytes,
+            allowAdmin: allowAdmin
         ) { phase, fraction in
             Task { @MainActor in
                 self.installs[update.id]?.phase = phase
@@ -690,8 +693,13 @@ final class UpdateEngine: ObservableObject {
 
     func installAll() async {
         let targets = updates.filter { $0.canAutoInstall }
-        for update in targets {
-            await install(update)
+        let auto = targets.filter { !Installer.needsAdmin(for: $0.app) }
+        let skipped = targets.count - auto.count
+        if skipped > 0 {
+            appendLog("→ \(skipped) 个应用装在系统目录，自动更新需要管理员授权，已跳过，可单独点更新")
+        }
+        for update in auto {
+            await install(update, interactive: false)
         }
     }
 

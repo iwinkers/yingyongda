@@ -9,6 +9,8 @@ enum InstallError: LocalizedError {
     case bundleMismatch(String)
     case backupFailed(String)
     case replaceFailed(String)
+    case needsAdmin(String)
+    case adminFailed(String)
     case cancelled
 
     var errorDescription: String? {
@@ -19,6 +21,8 @@ enum InstallError: LocalizedError {
         case .bundleMismatch(let m): return "安装包校验不通过：\(m)"
         case .backupFailed(let m): return "备份原应用失败：\(m)"
         case .replaceFailed(let m): return "替换应用失败：\(m)"
+        case .needsAdmin(let m): return m
+        case .adminFailed(let m): return "管理员安装失败：\(m)"
         case .cancelled: return "已取消"
         }
     }
@@ -350,6 +354,7 @@ enum CurlDownloader {
         expectedVersion: String,
         expectedSHA256: String? = nil,
         expectedBytes: Int64? = nil,
+        allowAdmin: Bool = true,
         report: @escaping (String, Double?) -> Void
     ) async throws -> String {
         // 1. 退出正在运行的实例
@@ -494,10 +499,26 @@ enum CurlDownloader {
             throw InstallError.bundleMismatch("包内应用标识为 \(newBundleId ?? "未知")，与当前 \(app.bundleId) 不一致")
         }
 
-        // 4. 备份原应用（移动，便于失败回滚）
-        try fm.createDirectory(at: backupDir, withIntermediateDirectories: true)
         let stamp = Int(Date().timeIntervalSince1970)
         let backup = backupDir.appendingPathComponent("\(app.path.lastPathComponent).\(stamp).bak")
+
+        // 系统目录里属主是 root 的应用，普通权限搬不动，需要一次管理员授权
+        if needsAdmin(for: app) {
+            guard allowAdmin else {
+                throw InstallError.needsAdmin("\(app.name) 装在系统目录且属主是 root，自动更新需要管理员授权，请在列表里手动点更新")
+            }
+            report("正在请求管理员权限…", nil)
+            try await installWithAdmin(app: app, newApp: newApp, backup: backup)
+            let doneVersion = readVersion(app.path) ?? ""
+            if !doneVersion.isEmpty, compareVersions(local: doneVersion, remote: expectedVersion) == .older {
+                throw InstallError.replaceFailed("安装后版本仍为 \(doneVersion)")
+            }
+            cleanupBackups(keep: backup)
+            return doneVersion.isEmpty ? expectedVersion : doneVersion
+        }
+
+        // 4. 备份原应用（移动，便于失败回滚）
+        try fm.createDirectory(at: backupDir, withIntermediateDirectories: true)
         do {
             try fm.moveItem(at: app.path, to: backup)
         } catch {
@@ -529,6 +550,70 @@ enum CurlDownloader {
         cleanupBackups(keep: backup)
 
         return installedVersion.isEmpty ? expectedVersion : installedVersion
+    }
+
+    /// 目标应用或它所在的目录当前用户写不了，就说明得提权
+    static func needsAdmin(for app: InstalledApp) -> Bool {
+        let fm = FileManager.default
+        let parent = app.path.deletingLastPathComponent()
+        return !fm.isWritableFile(atPath: app.path.path) || !fm.isWritableFile(atPath: parent.path)
+    }
+
+    private static func shellQuote(_ s: String) -> String {
+        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// 用一次管理员授权完成「备份 → 写入 → 去掉隔离属性 → 把属主交还给当前用户」
+    private static func installWithAdmin(app: InstalledApp, newApp: URL, backup: URL) async throws {
+        let uid = getuid(), gid = getgid()
+        let script = """
+        #!/bin/bash
+        DEST=\(shellQuote(app.path.path))
+        NEW=\(shellQuote(newApp.path))
+        BACKUP=\(shellQuote(backup.path))
+        OWNER="\(uid):\(gid)"
+        /bin/mkdir -p "$(/usr/bin/dirname "$BACKUP")" || exit 11
+        /bin/rm -rf "$BACKUP" || exit 12
+        if [ -e "$DEST" ]; then /bin/mv "$DEST" "$BACKUP" || exit 13; fi
+        if ! /usr/bin/ditto "$NEW" "$DEST"; then
+          /bin/rm -rf "$DEST"
+          [ -e "$BACKUP" ] && /bin/mv "$BACKUP" "$DEST"
+          exit 14
+        fi
+        /usr/bin/xattr -dr com.apple.quarantine "$DEST" >/dev/null 2>&1
+        /usr/sbin/chown -R "$OWNER" "$DEST" >/dev/null 2>&1
+        [ -e "$BACKUP" ] && /usr/sbin/chown -R "$OWNER" "$BACKUP" >/dev/null 2>&1
+        exit 0
+        """
+
+        let fm = FileManager.default
+        let scriptURL = fm.temporaryDirectory.appendingPathComponent("updateradar-admin-\(UUID().uuidString).sh")
+        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+        defer { try? fm.removeItem(at: scriptURL) }
+
+        let inner = "/bin/bash \(shellQuote(scriptURL.path))"
+        let escaped = inner.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        let prompt = "应用搭 需要管理员权限才能更新 \(app.name)".replacingOccurrences(of: "\"", with: "\\\"")
+        let apple = "do shell script \"\(escaped)\" with prompt \"\(prompt)\" with administrator privileges"
+
+        InstallLog.write("↑ \(app.name) 属主非当前用户，改用管理员授权安装")
+        await MainActor.run { NSApp.activate(ignoringOtherApps: true) }
+        let result = await Shell.run("/usr/bin/osascript", ["-e", apple])
+        guard result.code == 0 else {
+            let out = result.output
+            if out.contains("User canceled") || out.contains("(-128)") {
+                throw InstallError.cancelled
+            }
+            switch result.code {
+            case 11, 12: throw InstallError.backupFailed("无法创建备份目录")
+            case 13: throw InstallError.backupFailed("没有权限移动原应用")
+            case 14: throw InstallError.replaceFailed("写入新版本失败，已回滚")
+            default:
+                let tail = out.split(separator: "\n").suffix(2).joined(separator: " ")
+                throw InstallError.adminFailed(tail.isEmpty ? "授权未通过" : tail)
+            }
+        }
+        InstallLog.write("✓ \(app.name) 已通过管理员授权安装完成")
     }
 
     private static func cleanupBackups(keep: URL) {
