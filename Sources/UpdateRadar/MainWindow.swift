@@ -72,6 +72,8 @@ struct MainWindow: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     /// 侧边栏顺序（可拖动调整，持久化到 UserDefaults）
     @AppStorage("sidebarOrder") private var sidebarOrder = "updates,latest,uninstall"
+    /// 侧边栏透明度：1 = 全透（只看桌面毛玻璃），0 = 完全实色挡住桌面
+    @AppStorage(WindowAppearance.sidebarKey) private var sidebarTransparency: Double = 1
 
     /// 离屏渲染 / 调试时可用 `--filter uninstall` 指定打开的分组
     static var initialFilter: FilterKind {
@@ -155,12 +157,24 @@ struct MainWindow: View {
     // MARK: - 侧边栏
 
     private var sidebar: some View {
-        VStack(spacing: 0) {
-            appHeader
-            searchField
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
-            sidebarList
+        ZStack {
+            // 自己接管侧栏底色：系统 sidebar 材质不可调，换成
+            // 「窗口毛玻璃 + 一层可调不透明度的窗口底色」，滑杆才有意义。
+            SidebarGlass()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            Color(nsColor: .windowBackgroundColor)
+                .opacity(1 - sidebarTransparency)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            VStack(spacing: 0) {
+                appHeader
+                searchField
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+                sidebarList
+            }
         }
         .navigationSplitViewColumnWidth(232)
     }
@@ -188,6 +202,7 @@ struct MainWindow: View {
             }
         }
         .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
         .contentMargins(.top, 2, for: .scrollContent)
     }
 
@@ -1184,6 +1199,22 @@ struct BrandIcon: View {
             .aspectRatio(contentMode: .fit)
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous))
+    }
+}
+
+/// 侧栏毛玻璃：采样窗口背后的桌面
+private struct SidebarGlass: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = .underWindowBackground
+        v.blendingMode = .behindWindow
+        v.state = .active
+        return v
+    }
+
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {
+        v.material = .underWindowBackground
+        v.blendingMode = .behindWindow
     }
 }
 

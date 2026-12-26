@@ -40,7 +40,8 @@ enum PanelPreview {
     @MainActor
     static func renderSettings(to path: String) async {
         let host = NSHostingView(rootView: SettingsView())
-        host.frame = NSRect(x: 0, y: 0, width: 560, height: 150)
+        let fit = host.fittingSize
+        host.frame = NSRect(x: 0, y: 0, width: 560, height: max(fit.height, 150))
         host.layoutSubtreeIfNeeded()
         try? await Task.sleep(nanoseconds: 600_000_000)
         host.layoutSubtreeIfNeeded()
