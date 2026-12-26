@@ -599,6 +599,14 @@ enum RowColumns {
     static let version: CGFloat = 156
     static let action: CGFloat = 112
     static let gap: CGFloat = 14
+
+    /// 表头与数据行的水平基线
+    /// 数据行由 List(.inset) 排版，除 listRowInsets(20) 外还会多吃一份系统内缩；
+    /// 表头在 List 外面，必须把这份内缩补上，否则「名称」列会比行内容偏左
+    static let rowInset: CGFloat = 20
+    static let listExtraInset: CGFloat = 16
+    static let headerLeading: CGFloat = rowInset + listExtraInset
+    static let headerTrailing: CGFloat = 49
 }
 
 /// 列表表头：名称 / 类型 / 开发者 / 版本 / 操作
@@ -627,8 +635,8 @@ struct ListHeaderRow: View {
         .font(.system(size: 12, weight: .semibold))
         .foregroundStyle(.secondary)
         .lineLimit(1)
-        .padding(.leading, 20)
-        .padding(.trailing, 49)
+        .padding(.leading, RowColumns.headerLeading)
+        .padding(.trailing, RowColumns.headerTrailing)
         .padding(.top, 6)
         .padding(.bottom, 8)
         .overlay(alignment: .bottom) {
