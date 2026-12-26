@@ -1,6 +1,11 @@
 import SwiftUI
 import AppKit
 
+extension Notification.Name {
+    /// ⌘F：把焦点移到侧栏搜索框
+    static let focusAppSearch = Notification.Name("app.focusAppSearch")
+}
+
 struct RowModel: Identifiable {
     let app: InstalledApp
     let update: AppUpdate?
@@ -98,6 +103,7 @@ struct MainWindow: View {
     /// 点侧边栏版本号触发自身的更新检查：nil 时显示版本号，非 nil 时显示临时状态文字
     /// 详情区实际宽度：窄窗时收起「类型 / 开发者」两列，避免应用名被挤断
     @State private var detailWidth: CGFloat = 1200
+    @FocusState private var searchFocused: Bool
     @State private var selfCheckStatus: String?
     @State private var selfChecking = false
     @Environment(\.controlActiveState) private var controlActiveState
@@ -296,6 +302,7 @@ struct MainWindow: View {
             TextField("搜索应用", text: $engine.searchText)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
+                .focused($searchFocused)
             if !engine.searchText.isEmpty {
                 Button {
                     engine.searchText = ""
@@ -310,6 +317,9 @@ struct MainWindow: View {
         .padding(.horizontal, 11)
         .padding(.vertical, 8)
         .modifier(GlassCapsule())
+        .onReceive(NotificationCenter.default.publisher(for: .focusAppSearch)) { _ in
+            searchFocused = true
+        }
     }
 
     private var appHeader: some View {
@@ -537,11 +547,16 @@ struct MainWindow: View {
             emptyState
         } else {
             VStack(spacing: 0) {
-                ListHeaderRow(showKind: detailWidth >= 760, showDeveloper: detailWidth >= 880)
+                ListHeaderRow(showKind: detailWidth >= 760, showDeveloper: detailWidth >= 880,
+                              showSelect: current == .updates)
+                if current == .updates {
+                    BatchBar(engine: engine)
+                }
                 List {
                     ForEach(rows) { row in
                         AppRowView(row: row, engine: engine,
-                                   showKind: detailWidth >= 760, showDeveloper: detailWidth >= 880)
+                                   showKind: detailWidth >= 760, showDeveloper: detailWidth >= 880,
+                                   showSelect: current == .updates)
                             .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
                     }
                 }
@@ -610,6 +625,8 @@ struct MainWindow: View {
 
 /// 列表的列宽：表头和数据行共用一套，保证上下对齐
 enum RowColumns {
+    /// 勾选列：只在「全部可更新」里出现
+    static let select: CGFloat = 26
     static let icon: CGFloat = 44
     static let kind: CGFloat = 78
     static let developer: CGFloat = 230
@@ -626,13 +643,81 @@ enum RowColumns {
     static let headerTrailing: CGFloat = 49
 }
 
+/// 多选更新条：勾选若干应用后串行更新，显示「第几个 / 共几个」
+struct BatchBar: View {
+    @ObservedObject var engine: UpdateEngine
+
+    private var pickedCount: Int {
+        engine.updates.filter { engine.selected.contains($0.id) && $0.canAutoInstall }.count
+    }
+
+    private var installableCount: Int {
+        engine.updates.filter { $0.canAutoInstall }.count
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if engine.batchActive {
+                ProgressView(value: Double(engine.batchIndex), total: Double(max(engine.batchTotal, 1)))
+                    .progressViewStyle(.linear)
+                    .frame(width: 92)
+                Text("正在更新 \(engine.batchIndex)/\(engine.batchTotal)")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            } else if pickedCount > 0 {
+                Text("已选 \(pickedCount) 项")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                Button("更新选中项") {
+                    Task { await engine.installSelected() }
+                }
+                .appProminentButton()
+                .controlSize(.small)
+            } else {
+                Text(installableCount > 0
+                     ? "勾选左侧圆圈，可多个应用一起排队更新"
+                     : "当前没有能一键更新的应用")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.tertiary)
+            }
+
+            Spacer()
+
+            if !engine.batchActive {
+                if pickedCount > 0 {
+                    Button("取消勾选") { engine.clearSelection() }
+                        .appButton()
+                        .controlSize(.small)
+                } else if installableCount > 0 {
+                    Button("全选可更新") { engine.selectAllInstallable() }
+                        .appButton()
+                        .controlSize(.small)
+                }
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+        .glassCard(radius: 9)
+        .padding(.leading, RowColumns.headerLeading)
+        .padding(.trailing, RowColumns.headerTrailing)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+    }
+}
+
 /// 列表表头：名称 / 类型 / 开发者 / 版本 / 操作
 struct ListHeaderRow: View {
     var showKind: Bool = true
     var showDeveloper: Bool = true
+    var showSelect: Bool = false
 
     var body: some View {
         HStack(spacing: RowColumns.gap) {
+            if showSelect {
+                Color.clear.frame(width: RowColumns.select, height: 1)
+            }
             Color.clear.frame(width: RowColumns.icon, height: 1)
             Text("名称")
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -670,6 +755,7 @@ struct AppRowView: View {
     @ObservedObject var engine: UpdateEngine
     var showKind: Bool = true
     var showDeveloper: Bool = true
+    var showSelect: Bool = false
     @State private var notesExpanded = false
     @State private var hovering = false
 
@@ -706,6 +792,11 @@ struct AppRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: RowColumns.gap) {
+                if showSelect {
+                    selectBox
+                        .frame(width: RowColumns.select, alignment: .leading)
+                }
+
                 Image(nsImage: row.app.icon)
                     .resizable()
                     .frame(width: RowColumns.icon, height: RowColumns.icon)
@@ -715,10 +806,30 @@ struct AppRowView: View {
                         .font(.system(size: 17, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text(channelTitle)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 9) {
+                        Text(channelTitle)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        if row.update?.releaseNotes?.isEmpty == false {
+                            // 显式「更新说明」入口，不必右键也能展开
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.15)) { notesExpanded.toggle() }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Text(notesExpanded ? "收起说明" : "更新说明")
+                                    Image(systemName: notesExpanded ? "chevron.up" : "chevron.down")
+                                        .font(.system(size: 9, weight: .semibold))
+                                }
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Color.accentColor)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .focusable(false)
+                            .help(notesExpanded ? "收起这次的更新内容" : "看看这个版本改了什么")
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -780,6 +891,27 @@ struct AppRowView: View {
                 Divider()
             }
             Button("不再检查「\(row.app.name)」") { engine.ignore(app: row.app) }
+        }
+    }
+
+    /// 勾选框：能一键更新的才可勾，其余留空占位保持列对齐
+    @ViewBuilder
+    private var selectBox: some View {
+        if let update = row.update, update.canAutoInstall, engine.installs[update.id] == nil {
+            let on = engine.isSelected(update)
+            Button {
+                engine.toggleSelect(update)
+            } label: {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 16))
+                    .foregroundStyle(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .help(on ? "取消勾选" : "勾选后与其他应用一起更新")
+        } else {
+            Color.clear.frame(width: 16, height: 16)
         }
     }
 

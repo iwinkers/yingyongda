@@ -35,6 +35,8 @@ enum AppDeveloper {
                !artist.isEmpty {
                 return chineseOrder(artist)
             }
+            // TestFlight 内测包不在 App Store 上架，接口查不到，但本机 TestFlight 库里有开发者
+            if let dev = await testFlightDeveloper(app.bundleId) { return dev }
         }
         if let copyright = copyrightName(app.path, appName: app.name) { return copyright }
         // 自研/开源直更的 App 常常是本地构建、没有签名也没有版权行，
@@ -75,6 +77,35 @@ enum AppDeveloper {
         guard text.count >= 2, text != appName,
               text.contains(where: { $0.isLetter }) else { return nil }
         return text
+    }
+
+    /// TestFlight 本地库（app.feinotes.mac → Qinghua Hong）
+    private static var testFlightCache: [String: String]?
+
+    private static func testFlightDeveloper(_ bundleId: String) async -> String? {
+        if testFlightCache == nil {
+            var map: [String: String] = [:]
+            let path = NSHomeDirectory()
+                + "/Library/Containers/com.apple.TestFlight/Data/Library/Application Support/TestFlight/TestFlight.sqlite"
+            if FileManager.default.fileExists(atPath: path) {
+                let r = await Shell.run("/usr/bin/sqlite3", ["-readonly", "-separator", "\t", path,
+                    "SELECT ZBUNDLEID, ifnull(ZDEVELOPER, '') FROM ZTFAPPMODEL;"])
+                for line in r.output.split(separator: "\n") {
+                    let cols = line.split(separator: "\t")
+                    guard cols.count >= 2, !cols[1].isEmpty else { continue }
+                    map[String(cols[0])] = String(cols[1])
+                }
+            }
+            testFlightCache = map
+        }
+        if !bundleId.isEmpty, let raw = testFlightCache?[bundleId] {
+            // 个别记录把 appId 也塞进了这个字段（"Tian Wu|1681333394|1"），只取人名部分
+            let dev = String(raw.split(separator: "|").first ?? "")
+                .trimmingCharacters(in: .whitespaces)
+            guard !dev.isEmpty else { return nil }
+            return chineseOrder(dev)
+        }
+        return nil
     }
 
     private static func isStoreApp(_ url: URL) -> Bool {

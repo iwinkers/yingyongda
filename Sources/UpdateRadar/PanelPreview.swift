@@ -66,6 +66,11 @@ enum PanelPreview {
         let engine = UpdateEngine()
         await engine.checkAll()
 
+        // 调试用：RENDER_SELECT=2 预勾选前两个可更新项，方便看多选更新条
+        if let n = Int(ProcessInfo.processInfo.environment["RENDER_SELECT"] ?? ""), n > 0 {
+            engine.selected = Set(engine.updates.filter { $0.canAutoInstall }.prefix(n).map(\.id))
+        }
+
         let rw = CGFloat(Double(ProcessInfo.processInfo.environment["RENDER_W"] ?? "") ?? 1360)
         let rh = CGFloat(Double(ProcessInfo.processInfo.environment["RENDER_H"] ?? "") ?? 760)
         let w = NSWindow(

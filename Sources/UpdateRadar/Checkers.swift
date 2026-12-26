@@ -477,6 +477,8 @@ struct GHRelease: Codable {
     let notes: String?
     let assetURL: String?
     var assetSize: Int64? = nil
+    /// Release 附件自带的 sha256（GitHub 的 asset.digest，2024 年起提供）
+    var assetSHA256: String? = nil
     /// 该 Release 的发布时间
     var releasedAt: Date? = nil
 }
@@ -603,16 +605,23 @@ enum GitHubChecker {
 
         var pick: String?
         var pickSize: Int64?
+        var pickSHA: String?
         if let assets = json["assets"] as? [[String: Any]] {
-            let usable = assets.compactMap { a -> (String, String, Int64?)? in
+            let usable = assets.compactMap { a -> (String, String, Int64?, String?)? in
                 guard let n = (a["name"] as? String)?.lowercased(),
                       let u = a["browser_download_url"] as? String else { return nil }
-                return (n, u, (a["size"] as? NSNumber)?.int64Value)
+                // digest 形如 "sha256:abcdef…"，只认 sha256
+                var sha: String?
+                if let d = a["digest"] as? String, d.hasPrefix("sha256:") {
+                    sha = String(d.dropFirst("sha256:".count)).lowercased()
+                }
+                return (n, u, (a["size"] as? NSNumber)?.int64Value, sha)
             }
             // 只挑 macOS 能装的包：dmg > pkg > zip，排除 dSYM、Windows、APK 之类
             let chosen = bestAsset(usable)
             pick = chosen?.url
             pickSize = chosen?.size
+            pickSHA = chosen?.sha256
         }
 
         let body = ((json["body"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -621,7 +630,8 @@ enum GitHubChecker {
 
         let published = DateParse.iso(json["published_at"] as? String)
         return GHRelease(version: version, pageURL: page, notes: notes,
-                         assetURL: pick, assetSize: pickSize, releasedAt: published)
+                         assetURL: pick, assetSize: pickSize, assetSHA256: pickSHA,
+                         releasedAt: published)
     }
 
     // MARK: 网页兜底（无 API 限流）
@@ -651,14 +661,15 @@ enum GitHubChecker {
     }
 
     /// 从附件列表里挑 macOS 最优包
-    static func bestAsset(_ assets: [(name: String, url: String, size: Int64?)]) -> (url: String, size: Int64?)? {
+    static func bestAsset(_ assets: [(name: String, url: String, size: Int64?, sha256: String?)])
+        -> (url: String, size: Int64?, sha256: String?)? {
         assets
-            .compactMap { item -> (Int, String, Int64?)? in
+            .compactMap { item -> (Int, String, Int64?, String?)? in
                 guard let score = assetScore(item.name) else { return nil }
-                return (score, item.url, item.size)
+                return (score, item.url, item.size, item.sha256)
             }
             .max { $0.0 < $1.0 }
-            .map { ($0.1, $0.2) }
+            .map { ($0.1, $0.2, $0.3) }
     }
 
     /// 公共镜像：直连 github.com 不通时（国内常见），把原地址整段拼在镜像前缀后面
@@ -712,7 +723,7 @@ enum GitHubChecker {
             let assets = links.map { link -> (name: String, url: String, size: Int64?) in
                 (String(link.split(separator: "/").last ?? ""), "https://github.com" + link, nil)
             }
-            if let pick = bestAsset(assets) { assetURL = pick.url }
+            if let pick = bestAsset(assets.map { ($0.name, $0.url, $0.size, nil) }) { assetURL = pick.url }
         }
 
         var notes: String?

@@ -499,6 +499,17 @@ enum CurlDownloader {
             throw InstallError.bundleMismatch("包内应用标识为 \(newBundleId ?? "未知")，与当前 \(app.bundleId) 不一致")
         }
 
+        // 3b. 签名团队校验：同一应用的更新不该换签名团队，防止被替换成别人的包
+        if let oldTeam = await teamIdentifier(of: app.path) {
+            let newTeam = await teamIdentifier(of: newApp)
+            if newTeam == nil {
+                throw InstallError.bundleMismatch("安装包没有签名，与已装的签名版本（\(oldTeam)）不一致，已终止安装")
+            }
+            if let newTeam, newTeam != oldTeam {
+                throw InstallError.bundleMismatch("安装包签名团队为 \(newTeam)，与已装的 \(oldTeam) 不一致，已终止安装")
+            }
+        }
+
         let stamp = Int(Date().timeIntervalSince1970)
         let backup = backupDir.appendingPathComponent("\(app.path.lastPathComponent).\(stamp).bak")
 
@@ -649,6 +660,20 @@ enum CurlDownloader {
     }
 
     /// 计算文件 SHA256
+    /// codesign -dv 里的 TeamIdentifier（adhoc / 未签名为 nil）
+    static func teamIdentifier(of appURL: URL) async -> String? {
+        let r = await Shell.run("/usr/bin/codesign", ["-dv", "--verbose=2", appURL.path])
+        for line in r.output.split(separator: "\n") {
+            let text = line.trimmingCharacters(in: .whitespaces)
+            guard text.hasPrefix("TeamIdentifier=") else { continue }
+            let value = String(text.dropFirst("TeamIdentifier=".count))
+                .trimmingCharacters(in: .whitespaces)
+            if value.isEmpty || value == "not set" { return nil }
+            return value
+        }
+        return nil
+    }
+
     static func sha256Hex(of url: URL) -> String {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return "" }
         defer { try? handle.close() }

@@ -9,6 +9,10 @@ final class UpdateEngine: ObservableObject {
     @Published var lastCheck: Date?
     @Published var activity: String = ""
     @Published var installs: [String: InstallState] = [:]
+    /// 多选更新队列：勾选了哪些、当前队里第几个
+    @Published var selected: Set<String> = []
+    @Published var batchIndex: Int = 0
+    @Published var batchTotal: Int = 0
     @Published var logs: [String] = []
     @Published var searchText: String = ""
     @Published var errorBanner: String?
@@ -264,8 +268,9 @@ final class UpdateEngine: ObservableObject {
         // 空串是「查过但取不到」的历史结果，允许重新查（例如补上了仓库属主回退）
         let pending = apps.filter {
             let cached = developers[$0.id] ?? ""
-            // 空串＝以前没查到；带 @ 的是旧规则留下的邮箱名，都重查一遍
-            return cached.isEmpty || cached.contains("@")
+            // 空串＝以前没查到；带 @ 的是旧规则留下的邮箱名；占位横线是更早的「取不到」，都重查一遍
+            if cached.isEmpty || cached.contains("@") { return true }
+            return cached == "-" || cached == "—"
         }
         guard !pending.isEmpty else { return }
         var index = 0
@@ -431,6 +436,7 @@ final class UpdateEngine: ObservableObject {
                 canAutoInstall: hasAsset,
                 note: hasAsset ? "GitHub Release 直链，可自动下载安装" : "该 Release 没有安装包附件，需到 GitHub 手动下载",
                 releaseNotes: github.notes,
+                sha256: github.assetSHA256,
                 assetSize: githubSize,
                 releasedAt: github.releasedAt
             ))
@@ -686,6 +692,7 @@ final class UpdateEngine: ObservableObject {
             app: update.app,
             downloadURL: url,
             expectedVersion: update.latestVersion,
+            expectedSHA256: update.sha256,
             expectedBytes: update.displayBytes,
             allowAdmin: allowAdmin
         ) { phase, fraction in
@@ -694,6 +701,50 @@ final class UpdateEngine: ObservableObject {
                 self.installs[update.id]?.fraction = fraction
             }
         }
+    }
+
+    // MARK: - 多选更新队列
+
+    var batchActive: Bool { batchTotal > 0 }
+
+    func isSelected(_ update: AppUpdate) -> Bool { selected.contains(update.id) }
+
+    func toggleSelect(_ update: AppUpdate) {
+        if selected.contains(update.id) { selected.remove(update.id) } else { selected.insert(update.id) }
+    }
+
+    /// 把当前列表里所有能一键装的勾上
+    func selectAllInstallable() {
+        selected = Set(updates.filter { $0.canAutoInstall }.map(\.id))
+    }
+
+    func clearSelection() { selected.removeAll() }
+
+    /// 串行更新勾选的条目，顺序与列表一致；系统目录里的应用需要密码，跳过并提示
+    func installSelected() async {
+        guard !batchActive else { return }
+        let targets = updates.filter { selected.contains($0.id) && $0.canAutoInstall }
+        guard !targets.isEmpty else {
+            errorBanner = "勾选的应用里没有可一键更新的，需到官网或商店手动更新"
+            return
+        }
+        let auto = targets.filter { !Installer.needsAdmin(for: $0.app) }
+        if auto.count < targets.count {
+            appendLog("→ \(targets.count - auto.count) 个应用装在系统目录，自动更新需要管理员授权，已跳过，可单独点更新")
+        }
+        guard !auto.isEmpty else {
+            errorBanner = "勾选的应用都装在系统目录，需要管理员授权，请单独点更新"
+            return
+        }
+        batchTotal = auto.count
+        batchIndex = 0
+        for update in auto {
+            batchIndex += 1
+            await install(update, interactive: false)
+        }
+        selected.subtract(auto.map(\.id))
+        batchTotal = 0
+        batchIndex = 0
     }
 
     func installAll() async {

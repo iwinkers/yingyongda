@@ -153,12 +153,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appCheckTimer = timer
     }
 
-    /// 菜单里勾选/取消自动更新
-    @objc private func toggleAutoUpdateFromMenu(_ sender: NSMenuItem) {
-        engine?.autoUpdateApps.toggle()
-        sender.state = (engine?.autoUpdateApps ?? false) ? .on : .off
-    }
-
     private func runAutoSelfUpdate() {
         guard autoUpdateSelf, !selfChecking else { return }
         selfChecking = true
@@ -187,11 +181,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SettingsWindowController.shared.show(engine: engine)
     }
 
+    @objc private func focusSearchFromMenu(_ sender: Any?) {
+        NotificationCenter.default.post(name: .focusAppSearch, object: nil)
+    }
+
+    @objc private func recheckFromMenu(_ sender: Any?) {
+        guard let engine else { return }
+        Task { @MainActor in await engine.checkAll() }
+    }
+
     @objc private func toggleSidebarFromMenu(_ sender: Any?) {
         NotificationCenter.default.post(name: .radarToggleSidebar, object: nil)
     }
 
-    /// 应用菜单：关于 / 自动更新应用 / 设置… / 隐藏 / 退出
+    /// 应用菜单：关于 / 设置… / 隐藏 / 退出（「自动更新应用」只在设置面板里开关）
     private func installAppMenu() {
         let mainMenu = NSMenu()
 
@@ -202,12 +205,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                         keyEquivalent: "")
         appMenu.addItem(.separator())
-        let autoItem = NSMenuItem(title: "自动更新应用",
-                                  action: #selector(toggleAutoUpdateFromMenu(_:)),
-                                  keyEquivalent: "")
-        autoItem.target = self
-        autoItem.state = (UserDefaults.standard.bool(forKey: "autoUpdateApps")) ? .on : .off
-        appMenu.addItem(autoItem)
+        let checkItem = NSMenuItem(title: "重新检查应用更新",
+                                   action: #selector(recheckFromMenu(_:)),
+                                   keyEquivalent: "r")
+        checkItem.target = self
+        appMenu.addItem(checkItem)
         let settingsItem = NSMenuItem(title: "设置…",
                                       action: #selector(openSettingsFromMenu(_:)),
                                       keyEquivalent: ",")
@@ -228,6 +230,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toggleSidebar.keyEquivalentModifierMask = [.command, .control]
         toggleSidebar.target = self
         viewMenu.addItem(toggleSidebar)
+        let searchItem = NSMenuItem(title: "搜索应用",
+                                    action: #selector(focusSearchFromMenu(_:)),
+                                    keyEquivalent: "f")
+        searchItem.target = self
+        viewMenu.addItem(searchItem)
         let resetOrder = NSMenuItem(title: "侧边栏恢复默认顺序",
                                     action: #selector(resetSidebarOrderFromMenu(_:)),
                                     keyEquivalent: "")
