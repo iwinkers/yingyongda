@@ -437,6 +437,13 @@ enum CurlDownloader {
             let r = await Shell.run("/usr/bin/tar", [flag, archive.path, "-C", unpackDir.path])
             guard r.code == 0 else { throw InstallError.unpackFailed(r.output.suffix(300).description) }
             candidateApp = findApp(in: unpackDir)
+        } else if ext == "pkg" || ext == "mpkg" {
+            // 少数项目（如 Open Screen Sharing）只发 pkg：解开载荷直接取里面的 .app，不用管理员密码
+            // pkgutil 要求目标目录不存在，单独给它一个子目录
+            let pkgRoot = unpackDir.appendingPathComponent("pkgroot", isDirectory: true)
+            let r = await Shell.run("/usr/sbin/pkgutil", ["--expand-full", archive.path, pkgRoot.path])
+            guard r.code == 0 else { throw InstallError.unpackFailed(r.output.suffix(300).description) }
+            candidateApp = findApp(in: unpackDir)
         } else if ext == "dmg" || ext == "img" {
             let mountPoint = work.appendingPathComponent("mnt", isDirectory: true)
             try fm.createDirectory(at: mountPoint, withIntermediateDirectories: true)
@@ -533,20 +540,25 @@ enum CurlDownloader {
     }
 
     private static func findApp(in dir: URL) -> URL? {
+        // 逐层往下找（pkg 里的 app 藏在 component.pkg/Payload 下面，深度不止一层），取最浅的那个
+        searchApp(in: dir, depth: 0)
+    }
+
+    private static func searchApp(in dir: URL, depth: Int) -> URL? {
+        guard depth <= 5 else { return nil }
         let fm = FileManager.default
-        guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return nil }
-        // 优先取根目录下的 .app
+        guard let items = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return nil }
         for item in items where item.pathExtension.lowercased() == "app" {
             return item
         }
-        // 再看一层（有些包把 app 放在子目录）
         for item in items {
             let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
             guard isDir else { continue }
-            if let nested = try? fm.contentsOfDirectory(at: item, includingPropertiesForKeys: nil),
-               let app = nested.first(where: { $0.pathExtension.lowercased() == "app" }) {
-                return app
-            }
+            if let nested = searchApp(in: item, depth: depth + 1) { return nested }
         }
         return nil
     }

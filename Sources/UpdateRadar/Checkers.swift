@@ -459,7 +459,9 @@ enum GitHubChecker {
         "com.youngmister.radio": "iwinkers/radio-mac",
         "com.iwinkers.siji": "iwinkers/siji-menubar",
         "com.iwinkers.launchpad": "iwinkers/launchpad",
-        "com.shaonian.powerbar": "iwinkers/powerbar"
+        "com.shaonian.powerbar": "iwinkers/powerbar",
+        // 只发 pkg 的第三方开源项目，走 GitHub 直装，别去撞 App Store
+        "io.nekohasekai.screensharing": "nekohasekai/open-screen-sharing"
     ]
 
     /// 成功结果缓存 15 分钟：匿名 API 每小时只有 60 次，反复扫描很容易打满
@@ -561,6 +563,7 @@ enum GitHubChecker {
         if (json["prerelease"] as? Bool) == true { return nil }
 
         let tag = (json["tag_name"] as? String) ?? ""
+        guard isVersionTag(tag) else { return nil }
         let version = tag
             .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -574,11 +577,10 @@ enum GitHubChecker {
                       let u = a["browser_download_url"] as? String else { return nil }
                 return (n, u, (a["size"] as? NSNumber)?.int64Value)
             }
-            // dmg 可直接挂载替换，其次 zip
-            let chosen = usable.first { $0.0.hasSuffix(".dmg") }
-                ?? usable.first { $0.0.hasSuffix(".zip") }
-            pick = chosen?.1
-            pickSize = chosen?.2
+            // 只挑 macOS 能装的包：dmg > pkg > zip，排除 dSYM、Windows、APK 之类
+            let chosen = bestAsset(usable)
+            pick = chosen?.url
+            pickSize = chosen?.size
         }
 
         let body = ((json["body"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -589,6 +591,41 @@ enum GitHubChecker {
     }
 
     // MARK: 网页兜底（无 API 限流）
+
+    /// 只认数字版本标签：滚动发布（nightly / latest / continuous）不能拿来比版本
+    static func isVersionTag(_ tag: String) -> Bool {
+        let core = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+        guard let first = core.first, first.isNumber else { return false }
+        let allowed = CharacterSet(charactersIn: "0123456789.")
+        return core.unicodeScalars.allSatisfy { allowed.contains($0) }
+    }
+
+    /// 给 Release 附件打分，只为 macOS 能装的包加权，其他平台/调试产物直接排除
+    static func assetScore(_ name: String) -> Int? {
+        let n = name.lowercased()
+        let banned = [
+            "dsym", "pdb", ".ipa", ".apk", ".exe", ".msi", ".deb", ".rpm",
+            "setup", "portable", "windows", "android", "altstore", ".json",
+            ".png", ".svg", ".sha256", ".txt", ".sig"
+        ]
+        if banned.contains(where: { n.contains($0) }) { return nil }
+        if n.hasSuffix(".dmg") { return 100 }
+        if n.hasSuffix(".pkg") { return 90 }
+        if n.hasSuffix(".zip") { return 60 }
+        if n.hasSuffix(".tar.xz") || n.hasSuffix(".tar.gz") || n.hasSuffix(".tgz") { return 30 }
+        return nil
+    }
+
+    /// 从附件列表里挑 macOS 最优包
+    static func bestAsset(_ assets: [(name: String, url: String, size: Int64?)]) -> (url: String, size: Int64?)? {
+        assets
+            .compactMap { item -> (Int, String, Int64?)? in
+                guard let score = assetScore(item.name) else { return nil }
+                return (score, item.url, item.size)
+            }
+            .max { $0.0 < $1.0 }
+            .map { ($0.1, $0.2) }
+    }
 
     /// 公共镜像：直连 github.com 不通时（国内常见），把原地址整段拼在镜像前缀后面
     static let mirrorPrefixes = [
@@ -615,26 +652,33 @@ enum GitHubChecker {
 
     /// 完全走 html：releases.atom 拿 tag，expanded_assets 拿附件，不消耗 API 额度
     static func htmlRelease(repo: String, preferZip: Bool = false) async -> GHRelease? {
-        guard let xml = await fetchText("https://github.com/\(repo)/releases.atom"),
-              let start = xml.range(of: "<entry>"),
-              let end = xml.range(of: "</entry>", range: start.upperBound..<xml.endIndex)
-        else { return nil }
+        guard let xml = await fetchText("https://github.com/\(repo)/releases.atom") else { return nil }
 
-        let entry = String(xml[start.upperBound..<end.lowerBound])
-        guard let tagMatch = firstMatch(##"releases/tag/([^"#]+)"##, in: entry) else { return nil }
-        let tag = tagMatch
-        let version = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !version.isEmpty else { return nil }
+        // atom 里可能夹着 nightly / latest 这类滚动发布，逐条挑第一个正常版本号
+        let entries = allMatches(##"<entry>([\s\S]*?)</entry>"##, in: xml)
+        var picked: (entry: String, tag: String, version: String)?
+        for entry in entries {
+            guard let tag = firstMatch(##"releases/tag/([^"#]+)"##, in: entry),
+                  isVersionTag(tag) else { continue }
+            let version = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !version.isEmpty else { continue }
+            picked = (entry, tag, version)
+            break
+        }
+        guard let picked else { return nil }
+        let entry = picked.entry
+        let tag = picked.tag
+        let version = picked.version
 
         // 附件：GitHub 会在 expanded_assets 里给出下载直链
         var assetURL: String?
         if let html = await fetchText("https://github.com/\(repo)/releases/expanded_assets/\(tag)") {
             let links = allMatches(##"href="(/[^"]*/releases/download/[^"]+)""##, in: html)
-            let dmgs = links.filter { $0.lowercased().hasSuffix(".dmg") }
-            let zips = links.filter { $0.lowercased().hasSuffix(".zip") }
-            let pick = preferZip ? (zips.first ?? dmgs.first) : (dmgs.first ?? zips.first)
-            if let pick { assetURL = "https://github.com" + pick }
+            let assets = links.map { link -> (name: String, url: String, size: Int64?) in
+                (String(link.split(separator: "/").last ?? ""), "https://github.com" + link, nil)
+            }
+            if let pick = bestAsset(assets) { assetURL = pick.url }
         }
 
         var notes: String?
