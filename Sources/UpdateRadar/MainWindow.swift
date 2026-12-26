@@ -602,16 +602,16 @@ struct ListHeaderRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             if showKind {
                 Text("类型")
-                    .frame(width: RowColumns.kind, alignment: .leading)
+                    .frame(width: RowColumns.kind, alignment: .center)
             }
             if showDeveloper {
                 Text("开发者")
-                    .frame(width: RowColumns.developer, alignment: .leading)
+                    .frame(width: RowColumns.developer, alignment: .center)
             }
             Text("版本")
-                .frame(width: RowColumns.version, alignment: .trailing)
+                .frame(width: RowColumns.version, alignment: .center)
             Text("操作")
-                .frame(width: RowColumns.action, alignment: .trailing)
+                .frame(width: RowColumns.action, alignment: .center)
         }
         .font(.system(size: 12, weight: .semibold))
         .foregroundStyle(.secondary)
@@ -691,7 +691,7 @@ struct AppRowView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(kindText == nil ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.secondary))
                         .lineLimit(1)
-                        .frame(width: RowColumns.kind, alignment: .leading)
+                        .frame(width: RowColumns.kind, alignment: .center)
                 }
 
                 if showDeveloper {
@@ -700,15 +700,16 @@ struct AppRowView: View {
                         .foregroundStyle(developerText == nil ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .frame(width: RowColumns.developer, alignment: .leading)
+                        .frame(width: RowColumns.developer, alignment: .center)
+                        .multilineTextAlignment(.center)
                         .help(developerText ?? "取不到开发者信息")
                 }
 
                 versionText
-                    .frame(width: RowColumns.version, alignment: .trailing)
+                    .frame(width: RowColumns.version, alignment: .center)
 
                 actionArea
-                    .frame(width: RowColumns.action, alignment: .trailing)
+                    .frame(width: RowColumns.action, alignment: .center)
             }
 
             if let notes = row.update?.releaseNotes, !notes.isEmpty, notesExpanded {
@@ -746,7 +747,7 @@ struct AppRowView: View {
 
     @ViewBuilder
     private var versionText: some View {
-        VStack(alignment: .trailing, spacing: 4) {
+        VStack(alignment: .center, spacing: 4) {
             if let update = row.update {
                 HStack(spacing: 6) {
                     Text(row.app.version)
