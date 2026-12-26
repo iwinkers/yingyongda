@@ -39,6 +39,22 @@ extension View {
         }
     }
 
+    /// 浮动操作条：macOS 26 用系统液态玻璃，低版本退回系统材质
+    @ViewBuilder
+    func appGlassBar(radius: CGFloat = 12) -> some View {
+        if #available(macOS 26.0, *) {
+            // 玻璃要浮在东西上才看得出层次：先铺一层系统材质，再叠液态玻璃
+            self
+                .background(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(.regularMaterial)
+                )
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        } else {
+            self.glassCard(radius: radius)
+        }
+    }
+
     /// 主操作按钮：macOS 26 用玻璃打底着色按钮，低版本用 borderedProminent
     @ViewBuilder
     func appProminentButton() -> some View {

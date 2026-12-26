@@ -656,30 +656,30 @@ struct BatchBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 14) {
             if engine.batchActive {
                 ProgressView(value: Double(engine.batchIndex), total: Double(max(engine.batchTotal, 1)))
                     .progressViewStyle(.linear)
-                    .frame(width: 92)
+                    .frame(width: 132)
                 Text("正在更新 \(engine.batchIndex)/\(engine.batchTotal)")
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 14))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             } else if pickedCount > 0 {
                 Text("已选 \(pickedCount) 项")
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 14))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                 Button("更新选中项") {
                     Task { await engine.installSelected() }
                 }
                 .appProminentButton()
-                .controlSize(.small)
+                .controlSize(.large)
             } else {
                 Text(installableCount > 0
                      ? "勾选左侧圆圈，可多个应用一起排队更新"
                      : "当前没有能一键更新的应用")
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 14))
                     .foregroundStyle(.tertiary)
             }
 
@@ -689,21 +689,21 @@ struct BatchBar: View {
                 if pickedCount > 0 {
                     Button("取消勾选") { engine.clearSelection() }
                         .appButton()
-                        .controlSize(.small)
+                        .controlSize(.large)
                 } else if installableCount > 0 {
                     Button("全选可更新") { engine.selectAllInstallable() }
                         .appButton()
-                        .controlSize(.small)
+                        .controlSize(.large)
                 }
             }
         }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 9)
-        .glassCard(radius: 9)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 13)
+        .appGlassBar(radius: 13)
         .padding(.leading, RowColumns.headerLeading)
         .padding(.trailing, RowColumns.headerTrailing)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
+        .padding(.top, 10)
+        .padding(.bottom, 10)
     }
 }
 
