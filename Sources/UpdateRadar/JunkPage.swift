@@ -32,14 +32,20 @@ struct JunkPage: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(scanning ? "扫描中…" : "重新扫描") { scan() }
-                    .controlSize(.large)
-                    .disabled(scanning)
-                Button(chosen.isEmpty ? "清理" : "清理（\(chosen.count) 类 · \(Cleanup.humanSize(chosenSize))）") {
-                    confirmPurge = true
+                GlassActionBar {
+                    GlassActionSegment(title: scanning ? "扫描中…" : "重新扫描", enabled: !scanning) {
+                        scan()
+                    }
+                    GlassActionDivider()
+                    GlassActionSegment(
+                        title: chosen.isEmpty
+                            ? "清理"
+                            : "清理（\(chosen.count) 类 · \(Cleanup.humanSize(chosenSize))）",
+                        enabled: !chosen.isEmpty && !scanning
+                    ) {
+                        confirmPurge = true
+                    }
                 }
-                .controlSize(.large)
-                .disabled(chosen.isEmpty || scanning)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)

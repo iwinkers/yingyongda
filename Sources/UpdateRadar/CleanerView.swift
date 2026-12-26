@@ -36,14 +36,20 @@ struct CleanListPage: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(scanning ? "扫描中…" : "重新扫描") { scan() }
-                    .controlSize(.large)
-                    .disabled(scanning)
-                Button(selected.isEmpty ? "移到废纸篓" : "移到废纸篓（\(selected.count) 项 · \(Cleanup.humanSize(chosenSize))）") {
-                    confirmTrash = true
+                GlassActionBar {
+                    GlassActionSegment(title: scanning ? "扫描中…" : "重新扫描", enabled: !scanning) {
+                        scan()
+                    }
+                    GlassActionDivider()
+                    GlassActionSegment(
+                        title: selected.isEmpty
+                            ? "移到废纸篓"
+                            : "移到废纸篓（\(selected.count) 项 · \(Cleanup.humanSize(chosenSize))）",
+                        enabled: !selected.isEmpty && !scanning
+                    ) {
+                        confirmTrash = true
+                    }
                 }
-                .controlSize(.large)
-                .disabled(selected.isEmpty || scanning)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
@@ -210,14 +216,20 @@ struct DuplicatePage: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(scanning ? "扫描中…" : "重新扫描") { scan() }
-                    .controlSize(.large)
-                    .disabled(scanning)
-                Button(selected.isEmpty ? "移到废纸篓" : "移到废纸篓（\(selected.count) 项 · \(Cleanup.humanSize(chosenSize))）") {
-                    confirmTrash = true
+                GlassActionBar {
+                    GlassActionSegment(title: scanning ? "扫描中…" : "重新扫描", enabled: !scanning) {
+                        scan()
+                    }
+                    GlassActionDivider()
+                    GlassActionSegment(
+                        title: selected.isEmpty
+                            ? "移到废纸篓"
+                            : "移到废纸篓（\(selected.count) 项 · \(Cleanup.humanSize(chosenSize))）",
+                        enabled: !selected.isEmpty && !scanning
+                    ) {
+                        confirmTrash = true
+                    }
                 }
-                .controlSize(.large)
-                .disabled(selected.isEmpty || scanning)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
