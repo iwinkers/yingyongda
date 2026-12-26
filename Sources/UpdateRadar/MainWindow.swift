@@ -582,12 +582,12 @@ struct MainWindow: View {
 
 /// 列表的列宽：表头和数据行共用一套，保证上下对齐
 enum RowColumns {
-    static let icon: CGFloat = 40
-    static let kind: CGFloat = 70
-    static let developer: CGFloat = 128
-    static let version: CGFloat = 148
+    static let icon: CGFloat = 44
+    static let kind: CGFloat = 78
+    static let developer: CGFloat = 230
+    static let version: CGFloat = 156
     static let action: CGFloat = 112
-    static let gap: CGFloat = 10
+    static let gap: CGFloat = 14
 }
 
 /// 列表表头：名称 / 类型 / 开发者 / 版本 / 操作
@@ -613,13 +613,19 @@ struct ListHeaderRow: View {
             Text("操作")
                 .frame(width: RowColumns.action, alignment: .trailing)
         }
-        .font(.system(size: 11.5, weight: .semibold))
-        .foregroundStyle(.tertiary)
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(.secondary)
         .lineLimit(1)
         .padding(.leading, 20)
         .padding(.trailing, 49)
-        .padding(.top, 2)
-        .padding(.bottom, 4)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor))
+                .frame(height: 1)
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -629,6 +635,7 @@ struct AppRowView: View {
     var showKind: Bool = true
     var showDeveloper: Bool = true
     @State private var notesExpanded = false
+    @State private var hovering = false
 
     private var channelTitle: String {
         guard let update = row.update else { return "已是最新版本" }
@@ -667,9 +674,9 @@ struct AppRowView: View {
                     .resizable()
                     .frame(width: RowColumns.icon, height: RowColumns.icon)
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(row.app.name)
-                        .font(.system(size: 15.5, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Text(channelTitle)
@@ -681,20 +688,20 @@ struct AppRowView: View {
 
                 if showKind {
                     Text(kindText ?? "—")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 13))
+                        .foregroundStyle(kindText == nil ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                         .frame(width: RowColumns.kind, alignment: .leading)
                 }
 
                 if showDeveloper {
                     Text(developerText ?? "—")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 13))
+                        .foregroundStyle(developerText == nil ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(width: RowColumns.developer, alignment: .leading)
-                        .help(developerText ?? "")
+                        .help(developerText ?? "取不到开发者信息")
                 }
 
                 versionText
@@ -710,7 +717,13 @@ struct AppRowView: View {
                     .padding(.top, 5)
             }
         }
-        .padding(.vertical, 15)
+        .padding(.vertical, 16)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(hovering && !notesExpanded ? 0.04 : 0))
+                .padding(.horizontal, -8)
+        )
+        .onHover { hovering = $0 }
         .contentShape(Rectangle())
         .contextMenu {
             if let notes = row.update?.releaseNotes, !notes.isEmpty {
@@ -744,20 +757,22 @@ struct AppRowView: View {
                     Text(update.latestVersion)
                         .fontWeight(.medium)
                 }
-                .font(.system(size: 13.5))
+                .font(.system(size: 14))
+                .monospacedDigit()
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help("\(row.app.version) → \(update.latestVersion)")
             } else {
                 Text(row.app.version)
-                    .font(.system(size: 13.5))
+                    .font(.system(size: 14))
+                    .monospacedDigit()
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
             if let metaLine {
                 Text(metaLine)
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
             }
@@ -852,7 +867,7 @@ struct AppRowView: View {
             }
         } else {
             Text("最新")
-                .font(.system(size: 13))
+                .font(.system(size: 13.5))
                 .foregroundStyle(.tertiary)
         }
     }
