@@ -31,6 +31,17 @@ final class UpdateEngine: ObservableObject {
         }
     }
 
+    /// 发现更新后是否直接自动装（只装能一键装的渠道，App Store 仍只提示）
+    @Published var autoUpdateApps: Bool = UserDefaults.standard.bool(forKey: "autoUpdateApps") {
+        didSet {
+            UserDefaults.standard.set(autoUpdateApps, forKey: "autoUpdateApps")
+            appendLog(autoUpdateApps ? "已开启自动更新应用" : "已关闭自动更新应用")
+        }
+    }
+
+    /// 自动更新正在跑，避免两轮叠在一起
+    private var autoRunning = false
+
     private var masIDs: Set<String> = []
     private var hasLoadedMAS = false
 
@@ -200,6 +211,35 @@ final class UpdateEngine: ObservableObject {
         lastCheck = Date()
         saveCache()
         appendLog("检测完成：\(apps.count) 个应用，\(updates.count) 个可更新")
+
+        if autoUpdateApps { await runAutoUpdates() }
+    }
+
+    /// 自动更新：把能一键装的（GitHub / Homebrew / 官网直链）逐个装掉，App Store 的只记一笔
+    func runAutoUpdates() async {
+        guard autoUpdateApps, !autoRunning else { return }
+        let installable = updates.filter { $0.canAutoInstall }
+        let storeOnly = updates.filter { !$0.canAutoInstall }
+        guard !installable.isEmpty else {
+            if !storeOnly.isEmpty {
+                appendLog("自动更新：\(storeOnly.count) 个更新需手动处理（App Store 或缺少安装包）")
+            }
+            return
+        }
+        autoRunning = true
+        appendLog("自动更新：开始处理 \(installable.count) 个更新")
+        for update in installable {
+            if !autoUpdateApps { break }
+            await install(update)
+        }
+        let failed = installable.filter { installs[$0.id]?.failed == true }.count
+        appendLog(failed == 0
+            ? "自动更新：本轮完成"
+            : "自动更新：本轮完成，\(failed) 个失败，详见日志")
+        autoRunning = false
+        if !storeOnly.isEmpty {
+            appendLog("自动更新：另有 \(storeOnly.count) 个需在 App Store 或官网手动更新")
+        }
     }
 
     private static func loadMasIDs() async -> Set<String> {

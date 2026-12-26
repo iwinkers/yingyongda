@@ -420,6 +420,15 @@ struct MainWindow: View {
                                 .lineLimit(1)
                         }
                     } else if current == .updates || current == .latest {
+                        Toggle(isOn: Binding(
+                            get: { engine.autoUpdateApps },
+                            set: { engine.autoUpdateApps = $0 }
+                        )) {
+                            Text("自动更新")
+                        }
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .help("发现可一键安装的更新时自动装好；App Store 的仍只提示去商店")
                         Button {
                             Task { await engine.checkAll() }
                         } label: {

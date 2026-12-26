@@ -18,6 +18,7 @@ enum AppMain {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var engine: UpdateEngine?
     private var autoTimer: Timer?
+    private var appCheckTimer: Timer?
     private var selfChecking = false
 
     private var autoUpdateSelf: Bool {
@@ -35,6 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if args.contains("--headless-check") {
             Headless.run()
+        }
+        if let idx = args.firstIndex(of: "--auto-test"), idx + 1 < args.count {
+            Headless.autoTest(args[idx + 1])
         }
         if args.contains("--headless-feeds") {
             Headless.feeds()
@@ -81,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         scheduleSelfUpdateTimer()
+        scheduleAutoCheckTimer()
 
         // 普通窗口应用：启动即露出主窗口
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
@@ -107,6 +112,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.runAutoSelfUpdate()
             }
         }
+    }
+
+    /// 开了自动更新时，每 3 小时重新扫一轮（扫完 checkAll 内部会接着自动装）
+    private func scheduleAutoCheckTimer() {
+        let timer = Timer.scheduledTimer(withTimeInterval: 3 * 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let engine = self.engine, engine.autoUpdateApps else { return }
+                await engine.checkAll()
+            }
+        }
+        timer.tolerance = 300
+        appCheckTimer = timer
+    }
+
+    /// 菜单里勾选/取消自动更新
+    @objc private func toggleAutoUpdateFromMenu(_ sender: NSMenuItem) {
+        engine?.autoUpdateApps.toggle()
+        sender.state = (engine?.autoUpdateApps ?? false) ? .on : .off
     }
 
     private func runAutoSelfUpdate() {
@@ -147,6 +170,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(withTitle: "关于应用搭",
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                         keyEquivalent: "")
+        appMenu.addItem(.separator())
+        let autoItem = NSMenuItem(title: "自动更新应用",
+                                  action: #selector(toggleAutoUpdateFromMenu(_:)),
+                                  keyEquivalent: "")
+        autoItem.target = self
+        autoItem.state = (UserDefaults.standard.bool(forKey: "autoUpdateApps")) ? .on : .off
+        appMenu.addItem(autoItem)
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "隐藏应用搭", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())

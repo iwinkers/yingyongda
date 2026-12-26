@@ -95,6 +95,34 @@ enum Headless {
         exit(0)
     }
 
+    /// 自动更新自检：`--auto-test <应用名片段>`，只对匹配的应用跑一轮自动更新
+    static func autoTest(_ filter: String) -> Never {
+        Task { @MainActor in
+            let engine = UpdateEngine()
+            var found: [AppUpdate] = []
+            for app in AppScanner.scan() where app.name.localizedCaseInsensitiveContains(filter) {
+                if let update = await UpdateEngine.evaluate(app: app, masIDs: [], skipStore: true) {
+                    found.append(update)
+                }
+            }
+            let desc = found
+                .map { "\($0.app.name) \($0.app.version)→\($0.latestVersion) 可自动=\($0.canAutoInstall)" }
+                .joined(separator: "，")
+            print("匹配 \(found.count) 个：\(desc)")
+            engine.autoUpdateApps = true
+            engine.updates = found.filter { $0.canAutoInstall }
+            await engine.runAutoUpdates()
+            for update in engine.updates {
+                let now = Installer.readVersion(update.app.path) ?? "读不到"
+                print("结果 \(update.app.name)：当前 \(now)，目标 \(update.latestVersion)")
+            }
+            exit(0)
+        }
+        // 主线程在这里必须让出执行权（主 actor 任务跑在主队列上），否则会互相等死
+        RunLoop.main.run()
+        exit(0)
+    }
+
     /// 命令行安装自检：`--install <应用名片段>`，真实执行一次下载安装
     static func uninstall(_ target: String) -> Never {
         let apps = AppScanner.scan()
