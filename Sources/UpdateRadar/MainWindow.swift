@@ -85,6 +85,8 @@ struct MainWindow: View {
     @State private var showLogs = false
     @State private var uninstallTarget: InstalledApp?
     /// 点侧边栏版本号触发自身的更新检查：nil 时显示版本号，非 nil 时显示临时状态文字
+    /// 详情区实际宽度：窄窗时收起「类型 / 开发者」两列，避免应用名被挤断
+    @State private var detailWidth: CGFloat = 1200
     @State private var selfCheckStatus: String?
     @State private var selfChecking = false
     @Environment(\.controlActiveState) private var controlActiveState
@@ -394,6 +396,12 @@ struct MainWindow: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+            .background(
+                GeometryReader { proxy in
+                    Color.clear
+                        .task(id: proxy.size.width) { detailWidth = proxy.size.width }
+                }
+            )
             // 空间占用页的竖分隔线画在整页之上（含页头段），保证从上到下一条线画全
             .overlay(alignment: .topLeading) {
                 if current == .space {
@@ -500,13 +508,18 @@ struct MainWindow: View {
         } else if rows.isEmpty {
             emptyState
         } else {
-            List {
-                ForEach(rows) { row in
-                    AppRowView(row: row, engine: engine)
+            VStack(spacing: 0) {
+                ListHeaderRow(showKind: detailWidth >= 760, showDeveloper: detailWidth >= 880)
+                List {
+                    ForEach(rows) { row in
+                        AppRowView(row: row, engine: engine,
+                                   showKind: detailWidth >= 760, showDeveloper: detailWidth >= 880)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    }
                 }
+                .listStyle(.inset)
+                .scrollContentBackground(.hidden)
             }
-            .listStyle(.inset)
-            .scrollContentBackground(.hidden)
         }
     }
 
@@ -567,9 +580,54 @@ struct MainWindow: View {
     }
 }
 
+/// 列表的列宽：表头和数据行共用一套，保证上下对齐
+enum RowColumns {
+    static let icon: CGFloat = 40
+    static let kind: CGFloat = 70
+    static let developer: CGFloat = 128
+    static let version: CGFloat = 148
+    static let action: CGFloat = 112
+    static let gap: CGFloat = 10
+}
+
+/// 列表表头：名称 / 类型 / 开发者 / 版本 / 操作
+struct ListHeaderRow: View {
+    var showKind: Bool = true
+    var showDeveloper: Bool = true
+
+    var body: some View {
+        HStack(spacing: RowColumns.gap) {
+            Color.clear.frame(width: RowColumns.icon, height: 1)
+            Text("名称")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if showKind {
+                Text("类型")
+                    .frame(width: RowColumns.kind, alignment: .leading)
+            }
+            if showDeveloper {
+                Text("开发者")
+                    .frame(width: RowColumns.developer, alignment: .leading)
+            }
+            Text("版本")
+                .frame(width: RowColumns.version, alignment: .trailing)
+            Text("操作")
+                .frame(width: RowColumns.action, alignment: .trailing)
+        }
+        .font(.system(size: 11.5, weight: .semibold))
+        .foregroundStyle(.tertiary)
+        .lineLimit(1)
+        .padding(.leading, 20)
+        .padding(.trailing, 49)
+        .padding(.top, 2)
+        .padding(.bottom, 4)
+    }
+}
+
 struct AppRowView: View {
     let row: RowModel
     @ObservedObject var engine: UpdateEngine
+    var showKind: Bool = true
+    var showDeveloper: Bool = true
     @State private var notesExpanded = false
 
     private var channelTitle: String {
@@ -583,16 +641,20 @@ struct AppRowView: View {
         }
     }
 
-    /// 开发者名字，太长就截断（完整名字在鼠标悬停提示里）
-    private var developerName: String? {
+    /// 开发者列：取不到就留空
+    private var developerText: String? {
         guard let raw = engine.developers[row.app.id], !raw.isEmpty else { return nil }
-        return raw.count > 24 ? String(raw.prefix(24)) + "…" : raw
+        return raw
     }
 
-    /// 版本下面那行：软件类型 · 安装包大小（取不到的就不写）
+    /// 类型列：通用 / Apple 芯片 / Intel / iOS
+    private var kindText: String? {
+        AppKind.describe(row.app.path)
+    }
+
+    /// 版本下面那行：安装包大小 · 更新日期（取不到的就不写）
     private var metaLine: String? {
         var parts: [String] = []
-        if let kind = AppKind.describe(row.app.path) { parts.append(kind) }
         if let bytes = row.update?.displayBytes { parts.append(SizeText.of(bytes)) }
         if let date = row.update?.releasedAt { parts.append(DateText.short(date)) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -600,27 +662,46 @@ struct AppRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: RowColumns.gap) {
                 Image(nsImage: row.app.icon)
                     .resizable()
-                    .frame(width: 44, height: 44)
+                    .frame(width: RowColumns.icon, height: RowColumns.icon)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(row.app.name)
                         .font(.system(size: 15.5, weight: .semibold))
                         .lineLimit(1)
+                        .truncationMode(.middle)
                     Text(channelTitle)
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                Spacer(minLength: 16)
+                if showKind {
+                    Text(kindText ?? "—")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(width: RowColumns.kind, alignment: .leading)
+                }
+
+                if showDeveloper {
+                    Text(developerText ?? "—")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(width: RowColumns.developer, alignment: .leading)
+                        .help(developerText ?? "")
+                }
 
                 versionText
+                    .frame(width: RowColumns.version, alignment: .trailing)
 
                 actionArea
-                    .frame(width: 236, alignment: .trailing)
+                    .frame(width: RowColumns.action, alignment: .trailing)
             }
 
             if let notes = row.update?.releaseNotes, !notes.isEmpty, notesExpanded {
@@ -665,11 +746,14 @@ struct AppRowView: View {
                 }
                 .font(.system(size: 13.5))
                 .lineLimit(1)
+                .truncationMode(.middle)
+                .help("\(row.app.version) → \(update.latestVersion)")
             } else {
                 Text(row.app.version)
                     .font(.system(size: 13.5))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
+                    .truncationMode(.middle)
             }
             if let metaLine {
                 Text(metaLine)
@@ -677,16 +761,8 @@ struct AppRowView: View {
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
             }
-            if let developer = developerName {
-                Text(developer)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .help(engine.developers[row.app.id] ?? "")
-            }
         }
-        .fixedSize(horizontal: true, vertical: false)
-        .frame(minWidth: 200, alignment: .trailing)
+        .lineLimit(1)
     }
 
     private func notesBlock(_ notes: String) -> some View {
@@ -710,7 +786,7 @@ struct AppRowView: View {
                     HStack(spacing: 8) {
                         ProgressView(value: state.fraction ?? 0)
                             .progressViewStyle(.linear)
-                            .frame(width: 52)
+                            .frame(width: 38)
                         Text(state.phase)
                             .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
@@ -730,7 +806,7 @@ struct AppRowView: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
-                                .frame(maxWidth: 210, alignment: .trailing)
+                                .frame(maxWidth: 56, alignment: .trailing)
                                 .help(state.message)
                         }
                         Button("重试") {

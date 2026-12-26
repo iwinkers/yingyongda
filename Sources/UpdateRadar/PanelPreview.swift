@@ -43,8 +43,10 @@ enum PanelPreview {
         let engine = UpdateEngine()
         await engine.checkAll()
 
+        let rw = CGFloat(Double(ProcessInfo.processInfo.environment["RENDER_W"] ?? "") ?? 1360)
+        let rh = CGFloat(Double(ProcessInfo.processInfo.environment["RENDER_H"] ?? "") ?? 760)
         let w = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1040, height: 700),
+            contentRect: NSRect(x: 0, y: 0, width: rw, height: rh),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -52,8 +54,8 @@ enum PanelPreview {
         w.contentViewController = NSHostingController(rootView: MainWindow(engine: engine))
         w.titleVisibility = .hidden
         w.titlebarAppearsTransparent = true
-        w.setFrameOrigin(NSPoint(x: 4000, y: 4000))
-        w.orderFront(nil)
+        w.setFrame(NSRect(x: 0, y: 0, width: rw, height: rh), display: true)
+        w.orderBack(nil)
 
         try? await Task.sleep(nanoseconds: 2_500_000_000)
 
