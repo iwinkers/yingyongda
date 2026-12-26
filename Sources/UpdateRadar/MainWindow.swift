@@ -837,18 +837,25 @@ struct AppRowView: View {
         if let update = row.update {
             if let state = engine.installs[update.id] {
                 if !state.finished {
-                    HStack(spacing: 8) {
+                    // 操作列只有 112pt：进度条 + 取消图标，不再塞状态文字，否则会被压成「正…」
+                    HStack(spacing: 7) {
                         ProgressView(value: state.fraction ?? 0)
                             .progressViewStyle(.linear)
-                            .frame(width: 38)
-                        Text(state.phase)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Button("取消") { engine.cancel(update) }
-                            .appButton()
-                            .controlSize(.small)
+                            .frame(width: 66)
+                        Button {
+                            engine.cancel(update)
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 15))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 18, height: 18)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                        .help("取消")
                     }
+                    .help(state.phase)
                 } else if state.failed {
                     HStack(spacing: 7) {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -860,7 +867,7 @@ struct AppRowView: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
-                                .frame(maxWidth: 56, alignment: .trailing)
+                                .frame(maxWidth: 40, alignment: .trailing)
                                 .help(state.message)
                         }
                         Button("重试") {
