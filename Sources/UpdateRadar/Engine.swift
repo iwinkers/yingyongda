@@ -209,7 +209,7 @@ final class UpdateEngine: ObservableObject {
             }
             index = upper
             phase = .checking(done: index, total: apps.count)
-            activity = "正在核对版本 \(index)/\(apps.count)"
+            activity = "正在核对已装应用 \(index)/\(apps.count)"
         }
 
         updates = found.sorted {

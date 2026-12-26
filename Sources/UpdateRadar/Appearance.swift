@@ -167,11 +167,15 @@ struct SettingsView: View {
                 Divider()
                 HStack(alignment: .center, spacing: 16) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("检查更新")
+                        Text("检查应用更新")
                             .font(.system(size: 13.5, weight: .semibold))
-                        Text(checkStatusText)
+                        Text("检查这台 Mac 上已安装的其他应用，不含「应用搭」自身。")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(checkStatusText)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 12)
@@ -188,15 +192,18 @@ struct SettingsView: View {
         }
     }
 
+    /// 进度与上次检查时间（对象是已装的其它应用，卡片里已有固定说明，这里只报数字）
     private var checkStatusText: String {
+        let total = engine.allApps.count
         if engine.phase.isRunning {
             return engine.activity.isEmpty ? "正在检查…" : engine.activity
         }
-        guard let last = engine.lastCheck else { return "还没有检查过" }
+        let tail = total > 0 ? " · 已装 \(total) 个应用" : ""
+        guard let last = engine.lastCheck else { return "还没检查过" + tail }
         let f = DateFormatter()
         f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "上次检查 M月d日 HH:mm"
-        return f.string(from: last)
+        f.dateFormat = "M月d日 HH:mm"
+        return "上次检查 \(f.string(from: last))" + tail
     }
 }
 

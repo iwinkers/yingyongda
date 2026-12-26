@@ -1247,7 +1247,7 @@ private struct SidebarRefreshButton: View {
             hovering = inside
             if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
         }
-        .help(running ? "正在检查…" : "立即检查更新")
+        .help(running ? "正在检查…" : "立即检查应用更新")
     }
 
     private var fill: Color {
