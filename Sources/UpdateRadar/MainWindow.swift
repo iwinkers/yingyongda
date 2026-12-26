@@ -286,7 +286,18 @@ struct MainWindow: View {
 
     private var appHeader: some View {
         HStack(spacing: 11) {
-            BrandIcon(size: 40)
+            Button {
+                SettingsWindowController.shared.show()
+            } label: {
+                BrandIcon(size: 40)
+                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .onHover { inside in
+                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            }
+            .help("点按打开设置")
             VStack(alignment: .leading, spacing: 2) {
                 Text("应用搭")
                     .font(.system(size: 19.5, weight: .semibold))
