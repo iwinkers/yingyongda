@@ -187,4 +187,6 @@ struct CachedScan: Codable {
     let lastCheck: Date?
     let apps: [CachedApp]
     let updates: [CachedUpdate]
+    /// app.id → 开发者名字（空串表示查过但没有）
+    let developers: [String: String]?
 }

@@ -86,6 +86,8 @@ struct StoreLookup {
     let releaseNotes: String?
     /// 商店包里记录的安装包字节数
     let fileSize: Int64?
+    /// 商店里登记的开发者（个人或公司名）
+    let artistName: String?
 }
 
 enum AppStoreChecker {
@@ -114,7 +116,8 @@ enum AppStoreChecker {
                 trackId: trackId,
                 pageURL: first["trackViewUrl"] as? String,
                 releaseNotes: first["releaseNotes"] as? String,
-                fileSize: fileSize
+                fileSize: fileSize,
+                artistName: first["artistName"] as? String
             )
         }
         return nil

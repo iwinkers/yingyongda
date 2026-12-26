@@ -583,6 +583,12 @@ struct AppRowView: View {
         }
     }
 
+    /// 开发者名字，太长就截断（完整名字在鼠标悬停提示里）
+    private var developerName: String? {
+        guard let raw = engine.developers[row.app.id], !raw.isEmpty else { return nil }
+        return raw.count > 24 ? String(raw.prefix(24)) + "…" : raw
+    }
+
     /// 版本下面那行：软件类型 · 安装包大小（取不到的就不写）
     private var metaLine: String? {
         var parts: [String] = []
@@ -669,6 +675,13 @@ struct AppRowView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
+            }
+            if let developer = developerName {
+                Text(developer)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .help(engine.developers[row.app.id] ?? "")
             }
         }
         .fixedSize(horizontal: true, vertical: false)

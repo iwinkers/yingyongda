@@ -12,6 +12,8 @@ final class UpdateEngine: ObservableObject {
     @Published var logs: [String] = []
     @Published var searchText: String = ""
     @Published var errorBanner: String?
+    /// app.id → 开发者名字（空串表示查过但没有）
+    @Published var developers: [String: String] = [:]
 
     /// 用户不想再检查的 App（bundle id → 名称）
     @Published var ignoredApps: [String: String] = (UserDefaults.standard.dictionary(forKey: "ignoredApps") as? [String: String]) ?? [:] {
@@ -73,6 +75,7 @@ final class UpdateEngine: ObservableObject {
             if skipAppStore && update.channel == .appStore { return false }
             return true
         }
+        developers = cached.developers ?? [:]
         lastCheck = cached.lastCheck
         if !allApps.isEmpty { phase = .finished }
     }
@@ -83,7 +86,8 @@ final class UpdateEngine: ObservableObject {
             savedAt: Date(),
             lastCheck: lastCheck,
             apps: allApps.map(CachedApp.init),
-            updates: updates.map(CachedUpdate.init)
+            updates: updates.map(CachedUpdate.init),
+            developers: developers
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -127,6 +131,7 @@ final class UpdateEngine: ObservableObject {
     /// 卸载完成后把它从列表里摘掉
     func forget(app: InstalledApp) {
         allApps.removeAll { $0.id == app.id }
+        developers.removeValue(forKey: app.id)
         updates.removeAll { $0.app.id == app.id }
         installs.removeValue(forKey: app.id)
         ignoredApps.removeValue(forKey: app.bundleId)
@@ -206,6 +211,7 @@ final class UpdateEngine: ObservableObject {
         updates = found.sorted {
             $0.app.name.localizedStandardCompare($1.app.name) == .orderedAscending
         }
+        await resolveDevelopers(apps)
         phase = .finished
         activity = ""
         lastCheck = Date()
@@ -243,6 +249,26 @@ final class UpdateEngine: ObservableObject {
         autoRunning = false
         if !storeOnly.isEmpty {
             appendLog("自动更新：另有 \(storeOnly.count) 个需在 App Store 或官网手动更新")
+        }
+    }
+
+    /// 补全开发者名字（查过的不再重复查，结果随缓存落盘）
+    func resolveDevelopers(_ apps: [InstalledApp]) async {
+        let pending = apps.filter { developers[$0.id] == nil }
+        guard !pending.isEmpty else { return }
+        var index = 0
+        while index < pending.count {
+            let upper = min(index + 6, pending.count)
+            let slice = Array(pending[index..<upper])
+            await withTaskGroup(of: (String, String?).self) { group in
+                for app in slice {
+                    group.addTask { (app.id, await AppDeveloper.detect(app)) }
+                }
+                for await (id, name) in group {
+                    developers[id] = name ?? ""
+                }
+            }
+            index = upper
         }
     }
 

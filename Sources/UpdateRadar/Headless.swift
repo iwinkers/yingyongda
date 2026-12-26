@@ -99,6 +99,21 @@ enum Headless {
         exit(0)
     }
 
+    /// 开发者名字自检：`--developers`，逐个打印识别结果
+    static func developers() -> Never {
+        let sema = DispatchSemaphore(value: 0)
+        Task {
+            let apps = AppScanner.scan()
+            for app in apps {
+                let name = await AppDeveloper.detect(app) ?? "-"
+                print("\(app.name)\t\(name)")
+            }
+            sema.signal()
+        }
+        sema.wait()
+        exit(0)
+    }
+
     /// 包大小探针：`--probe-size <下载地址>`，验证 HEAD / 镜像兜底能否拿到字节数
     static func probeSize(_ urlString: String) -> Never {
         let sema = DispatchSemaphore(value: 0)
