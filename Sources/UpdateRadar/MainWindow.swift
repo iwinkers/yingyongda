@@ -349,6 +349,7 @@ struct MainWindow: View {
                 }
             }
             Spacer(minLength: 0)
+            SidebarRefreshButton(engine: engine)
         }
         .padding(.horizontal, 14)
         .padding(.top, -5)
@@ -1212,6 +1213,53 @@ struct BrandIcon: View {
 }
 
 /// 侧栏毛玻璃：采样窗口背后的桌面
+/// 侧边栏品牌区右侧的刷新按钮：图标与按下旋转动画对齐「启动台」的重启按钮
+/// （SF Symbol arrow.clockwise、17pt medium、按下转一整圈 0.42s、缓动 0.28/0/0.2/1）
+private struct SidebarRefreshButton: View {
+    @ObservedObject var engine: UpdateEngine
+    @State private var angle: Double = 0
+    @State private var hovering = false
+    @Environment(\.colorScheme) private var scheme
+
+    private var running: Bool { engine.phase.isRunning }
+
+    var body: some View {
+        Button {
+            guard !running else { return }
+            angle += 360
+            Task { await engine.checkAll() }
+        } label: {
+            Image(systemName: "arrow.clockwise")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.secondary)
+                .rotationEffect(.degrees(angle))
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(fill))
+                .overlay(Circle().strokeBorder(border, lineWidth: 0.9))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .disabled(running)
+        .opacity(running ? 0.5 : 1)
+        .animation(.timingCurve(0.28, 0, 0.2, 1, duration: 0.42), value: angle)
+        .onHover { inside in
+            hovering = inside
+            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+        .help(running ? "正在检查…" : "立即检查更新")
+    }
+
+    private var fill: Color {
+        if scheme == .dark { return Color.white.opacity(hovering ? 0.22 : 0.14) }
+        return Color.black.opacity(hovering ? 0.13 : 0.07)
+    }
+
+    private var border: Color {
+        scheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.12)
+    }
+}
+
 private struct SidebarGlass: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let v = NSVisualEffectView()
