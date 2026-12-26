@@ -547,22 +547,27 @@ struct MainWindow: View {
             emptyState
         } else {
             VStack(spacing: 0) {
-                ListHeaderRow(showKind: detailWidth >= 760, showDeveloper: detailWidth >= 880,
-                              showSelect: current == .updates,
-                              showAction: current == .updates)
                 if current == .updates {
                     BatchBar(engine: engine)
                 }
-                List {
-                    ForEach(rows) { row in
-                        AppRowView(row: row, engine: engine,
-                                   showKind: detailWidth >= 760, showDeveloper: detailWidth >= 880,
-                                   showSelect: current == .updates,
-                                   showAction: current == .updates)
-                            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                // 表头和行都放在同一个 ScrollView 的宽度基准里：行不经过 List 的系统内缩，
+                // 表头也吃同一份滚动条宽度，两边 padding 都是 contentInset，列才逐列对得上
+                ScrollView(.vertical) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ListHeaderRow(showKind: detailWidth >= 760, showDeveloper: detailWidth >= 880,
+                                      showSelect: current == .updates,
+                                      showAction: current == .updates)
+                        ForEach(rows) { row in
+                            AppRowView(row: row, engine: engine,
+                                       showKind: detailWidth >= 760, showDeveloper: detailWidth >= 880,
+                                       showSelect: current == .updates,
+                                       showAction: current == .updates)
+                                .padding(.vertical, 8)
+                                .padding(.horizontal, RowColumns.contentInset)
+                        }
                     }
+                    .padding(.bottom, 10)
                 }
-                .listStyle(.inset)
                 .scrollContentBackground(.hidden)
             }
         }
@@ -636,13 +641,10 @@ enum RowColumns {
     static let action: CGFloat = 112
     static let gap: CGFloat = 14
 
-    /// 表头与数据行的水平基线
-    /// 数据行由 List(.inset) 排版，除 listRowInsets(20) 外还会多吃一份系统内缩；
-    /// 表头在 List 外面，必须把这份内缩补上，否则「名称」列会比行内容偏左
-    static let rowInset: CGFloat = 20
-    static let listExtraInset: CGFloat = 16
-    static let headerLeading: CGFloat = rowInset + listExtraInset
-    static let headerTrailing: CGFloat = 49
+    /// 表头与数据行共用的水平内缩。
+    /// 行的 listRowInsets 归零、系统内缩用 contentMargins 清零，内缩改由这里统一给，
+    /// 表头在 List 外面也加同一份，两者可用宽度完全相同，列才对得上
+    static let contentInset: CGFloat = 20
 }
 
 /// 多选更新条：勾选若干应用后串行更新，显示「第几个 / 共几个」
@@ -702,8 +704,7 @@ struct BatchBar: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 13)
         .appGlassBar(radius: 13)
-        .padding(.leading, RowColumns.headerLeading)
-        .padding(.trailing, RowColumns.headerTrailing)
+        .padding(.horizontal, RowColumns.contentInset)
         .padding(.top, 10)
         .padding(.bottom, 10)
     }
@@ -742,8 +743,7 @@ struct ListHeaderRow: View {
         .font(.system(size: 12, weight: .semibold))
         .foregroundStyle(.secondary)
         .lineLimit(1)
-        .padding(.leading, RowColumns.headerLeading)
-        .padding(.trailing, RowColumns.headerTrailing)
+        .padding(.horizontal, RowColumns.contentInset)
         .padding(.top, 6)
         .padding(.bottom, 8)
         .overlay(alignment: .bottom) {
@@ -886,6 +886,13 @@ struct AppRowView: View {
                 .padding(.horizontal, -8)
         )
         .onHover { hovering = $0 }
+        .overlay(alignment: .bottom) {
+            // 行分隔线自己画：List 自带 separator 会横跨到行外，和表头的分隔线对不齐
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor))
+                .frame(height: 1)
+                .allowsHitTesting(false)
+        }
         .contentShape(Rectangle())
         .contextMenu {
             if let notes = row.update?.releaseNotes, !notes.isEmpty {
