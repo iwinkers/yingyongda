@@ -170,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openSettingsFromMenu(_ sender: Any?) {
-        SettingsWindowController.shared.show()
+        SettingsWindowController.shared.show(engine: engine)
     }
 
     @objc private func toggleSidebarFromMenu(_ sender: Any?) {

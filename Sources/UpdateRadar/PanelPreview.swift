@@ -39,7 +39,7 @@ enum PanelPreview {
     /// 用法：UpdateRadar --render-settings /tmp/settings.png
     @MainActor
     static func renderSettings(to path: String) async {
-        let host = NSHostingView(rootView: SettingsView())
+        let host = NSHostingView(rootView: SettingsView(engine: UpdateEngine()))
         let fit = host.fittingSize
         host.frame = NSRect(x: 0, y: 0, width: 560, height: max(fit.height, 150))
         host.layoutSubtreeIfNeeded()

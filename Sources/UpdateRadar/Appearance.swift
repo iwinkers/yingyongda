@@ -36,16 +36,53 @@ enum WindowAppearance {
 
 /// 设置窗口：目前只有「窗口背景」一项
 struct SettingsView: View {
+    @ObservedObject var engine: UpdateEngine
     @AppStorage(WindowAppearance.key) private var opaqueBackground = false
     @AppStorage(WindowAppearance.sidebarKey) private var sidebarTransparency = 1.0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("外观")
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 2)
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeader("外观")
+                windowBackgroundCard
+                sidebarOpacityCard
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeader("更新")
+                updateCard
+            }
+        }
+        .padding(20)
+        .frame(width: 560)
+        .onChange(of: opaqueBackground) { _, _ in
+            WindowAppearance.applyToOpenWindows()
+        }
+    }
 
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.leading, 2)
+    }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
+            )
+    }
+
+    private var windowBackgroundCard: some View {
+        card {
             HStack(alignment: .center, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("窗口背景")
@@ -60,17 +97,11 @@ struct SettingsView: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
-            )
+        }
+    }
 
+    private var sidebarOpacityCard: some View {
+        card {
             VStack(alignment: .leading, spacing: 8) {
                 Text("侧边栏透明度")
                     .font(.system(size: 13.5, weight: .semibold))
@@ -93,22 +124,59 @@ struct SettingsView: View {
                         .foregroundStyle(.tertiary)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
-            )
         }
-        .padding(20)
-        .frame(width: 560)
-        .onChange(of: opaqueBackground) { _, _ in
-            WindowAppearance.applyToOpenWindows()
+    }
+
+    private var updateCard: some View {
+        card {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("自动更新应用")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text("发现能一键安装的更新时直接装好；App Store 的仍然只提示去商店。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 12)
+                    Toggle("", isOn: $engine.autoUpdateApps)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
+                Divider()
+                HStack(alignment: .center, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("检查更新")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text(checkStatusText)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 12)
+                    Button {
+                        Task { await engine.checkAll() }
+                    } label: {
+                        Text(engine.phase.isRunning ? "检查中…" : "立即检查")
+                            .frame(minWidth: 58)
+                    }
+                    .controlSize(.regular)
+                    .disabled(engine.phase.isRunning)
+                }
+            }
         }
+    }
+
+    private var checkStatusText: String {
+        if engine.phase.isRunning {
+            return engine.activity.isEmpty ? "正在检查…" : engine.activity
+        }
+        guard let last = engine.lastCheck else { return "还没有检查过" }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "上次检查 M月d日 HH:mm"
+        return f.string(from: last)
     }
 }
 
@@ -117,15 +185,27 @@ struct SettingsView: View {
 final class SettingsWindowController: NSObject {
     static let shared = SettingsWindowController()
     private var window: NSWindow?
+    private var engine: UpdateEngine?
 
-    func show() {
+    func show(engine newEngine: UpdateEngine? = nil) {
         NSApp.setActivationPolicy(.regular)
+        if let e = newEngine, e !== engine {
+            engine = e
+            if let w = window {
+                w.contentViewController = NSHostingController(rootView: SettingsView(engine: e))
+                if let cv = w.contentView {
+                    w.setContentSize(cv.fittingSize)
+                }
+            }
+        }
         if let w = window {
             NSApp.activate(ignoringOtherApps: true)
             w.makeKeyAndOrderFront(nil)
             return
         }
-        let host = NSHostingController(rootView: SettingsView())
+        let resolved = engine ?? UpdateEngine()
+        engine = resolved
+        let host = NSHostingController(rootView: SettingsView(engine: resolved))
         let w = NSWindow(contentViewController: host)
         w.title = "设置"
         w.styleMask = [.titled, .closable]

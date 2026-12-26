@@ -302,7 +302,7 @@ struct MainWindow: View {
     private var appHeader: some View {
         HStack(spacing: 11) {
             Button {
-                SettingsWindowController.shared.show()
+                SettingsWindowController.shared.show(engine: engine)
             } label: {
                 BrandIcon(size: 40)
                     .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -455,23 +455,6 @@ struct MainWindow: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
-                    } else if current == .updates || current == .latest {
-                        Toggle(isOn: Binding(
-                            get: { engine.autoUpdateApps },
-                            set: { engine.autoUpdateApps = $0 }
-                        )) {
-                            Text("自动更新")
-                        }
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .help("发现可一键安装的更新时自动装好；App Store 的仍只提示去商店")
-                        Button {
-                            Task { await engine.checkAll() }
-                        } label: {
-                            Label("重新检查", systemImage: "arrow.clockwise")
-                        }
-                        .controlSize(.large)
-                        .help("重新检查所有应用的更新")
                     } else {
                         // 每个页面都保留一个工具栏项，让标题栏高度恒定，红绿灯与品牌区不会随切页跳动
                         Color.clear
