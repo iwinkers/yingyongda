@@ -548,7 +548,8 @@ struct MainWindow: View {
         } else {
             VStack(spacing: 0) {
                 ListHeaderRow(showKind: detailWidth >= 760, showDeveloper: detailWidth >= 880,
-                              showSelect: current == .updates)
+                              showSelect: current == .updates,
+                              showAction: current == .updates)
                 if current == .updates {
                     BatchBar(engine: engine)
                 }
@@ -556,7 +557,8 @@ struct MainWindow: View {
                     ForEach(rows) { row in
                         AppRowView(row: row, engine: engine,
                                    showKind: detailWidth >= 760, showDeveloper: detailWidth >= 880,
-                                   showSelect: current == .updates)
+                                   showSelect: current == .updates,
+                                   showAction: current == .updates)
                             .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
                     }
                 }
@@ -712,6 +714,7 @@ struct ListHeaderRow: View {
     var showKind: Bool = true
     var showDeveloper: Bool = true
     var showSelect: Bool = false
+    var showAction: Bool = true
 
     var body: some View {
         HStack(spacing: RowColumns.gap) {
@@ -731,8 +734,10 @@ struct ListHeaderRow: View {
             }
             Text("版本")
                 .frame(width: RowColumns.version, alignment: .center)
-            Text("操作")
-                .frame(width: RowColumns.action, alignment: .center)
+            if showAction {
+                Text("操作")
+                    .frame(width: RowColumns.action, alignment: .center)
+            }
         }
         .font(.system(size: 12, weight: .semibold))
         .foregroundStyle(.secondary)
@@ -756,6 +761,7 @@ struct AppRowView: View {
     var showKind: Bool = true
     var showDeveloper: Bool = true
     var showSelect: Bool = false
+    var showAction: Bool = true
     @State private var notesExpanded = false
     @State private var hovering = false
 
@@ -860,8 +866,10 @@ struct AppRowView: View {
                 versionText
                     .frame(width: RowColumns.version, alignment: .center)
 
-                actionArea
-                    .frame(width: RowColumns.action, alignment: .center)
+                if showAction {
+                    actionArea
+                        .frame(width: RowColumns.action, alignment: .center)
+                }
             }
 
             if let notes = row.update?.releaseNotes, !notes.isEmpty, notesExpanded {
