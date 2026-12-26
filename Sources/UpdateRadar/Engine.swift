@@ -239,8 +239,14 @@ final class UpdateEngine: ObservableObject {
     /// 自动更新：把能一键装的（GitHub / Homebrew / 官网直链）逐个装掉，App Store 的只记一笔
     func runAutoUpdates() async {
         guard autoUpdateApps, !autoRunning else { return }
-        let installable = updates.filter { $0.canAutoInstall }
-        let storeOnly = updates.filter { !$0.canAutoInstall }
+        // 自身更新会重启应用，绝不自动做，等用户自己点「更新」
+        let selfId = Bundle.main.bundleIdentifier
+        let selfUpdate = updates.first { $0.app.bundleId == selfId }
+        let installable = updates.filter { $0.canAutoInstall && $0.app.bundleId != selfId }
+        let storeOnly = updates.filter { !$0.canAutoInstall && $0.app.bundleId != selfId }
+        if let selfUpdate {
+            appendLog("自动更新：应用搭自身有 \(selfUpdate.latestVersion) 可更新，需要时单独点它的「更新」")
+        }
         guard !installable.isEmpty else {
             if !storeOnly.isEmpty {
                 appendLog("自动更新：\(storeOnly.count) 个更新需手动处理（App Store 或缺少安装包）")
@@ -547,6 +553,11 @@ final class UpdateEngine: ObservableObject {
         InstallLog.write("▶︎ 开始更新 \(update.app.name)：\(update.app.version) → \(update.latestVersion)（\(update.channel.rawValue)）")
 
         do {
+            // 自身不能走普通安装流程（那个会先杀掉自己再写盘），交给 SelfUpdate 的延迟替换脚本
+            if update.app.bundleId == Bundle.main.bundleIdentifier {
+                try await installSelf(update)
+                return
+            }
             switch update.channel {
             case .appStore:
                 try await installFromAppStore(update)
@@ -630,6 +641,34 @@ final class UpdateEngine: ObservableObject {
             )
         }
         saveCache()
+    }
+
+    /// 更新「应用搭」自身：下包、校验后交给后台脚本等本进程退出再替换，最后自动重开
+    private func installSelf(_ update: AppUpdate) async throws {
+        guard let url = update.downloadURL, !url.isEmpty else {
+            if let page = update.pageURL, let u = URL(string: page) {
+                NSWorkspace.shared.open(u)
+            }
+            installs[update.id]?.phase = "已打开 GitHub 页面"
+            throw InstallError.downloadFailed("该 Release 没有 zip 安装包，已打开发布页手动下载")
+        }
+        let info = SelfReleaseInfo(
+            version: update.latestVersion,
+            pageURL: update.pageURL ?? "https://github.com/\(SelfUpdate.repo)/releases",
+            zipURL: url,
+            notes: update.releaseNotes
+        )
+        try await SelfUpdate.install(info) { [weak self] phase in
+            Task { @MainActor in self?.installs[update.id]?.phase = phase }
+        }
+        installs[update.id]?.fraction = 1
+        installs[update.id]?.finished = true
+        installs[update.id]?.failed = false
+        installs[update.id]?.phase = "正在替换并重新打开…"
+        appendLog("✓ 应用搭 \(update.latestVersion) 已下载完成，即将退出以替换自身")
+        InstallLog.write("✓ 应用搭 \(update.app.version) → \(update.latestVersion) 已下载，交给替换脚本")
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        NSApp.terminate(nil)
     }
 
     private func installFromAppStore(_ update: AppUpdate) async throws {
@@ -732,17 +771,23 @@ final class UpdateEngine: ObservableObject {
         if auto.count < targets.count {
             appendLog("→ \(targets.count - auto.count) 个应用装在系统目录，自动更新需要管理员授权，已跳过，可单独点更新")
         }
-        guard !auto.isEmpty else {
-            errorBanner = "勾选的应用都装在系统目录，需要管理员授权，请单独点更新"
+        // 应用搭自己的更新会重启本进程，不能混在批量队列里，放最后单独点
+        let selfId = Bundle.main.bundleIdentifier
+        let batchable = auto.filter { $0.app.bundleId != selfId }
+        if batchable.count < auto.count {
+            appendLog("→ 应用搭自身的更新会重启应用，请单独点它的「更新」")
+        }
+        guard !batchable.isEmpty else {
+            errorBanner = "勾选的都是应用搭自身或需管理员授权的应用，请单独点更新"
             return
         }
-        batchTotal = auto.count
+        batchTotal = batchable.count
         batchIndex = 0
-        for update in auto {
+        for update in batchable {
             batchIndex += 1
             await install(update, interactive: false)
         }
-        selected.subtract(auto.map(\.id))
+        selected.subtract(batchable.map(\.id))
         batchTotal = 0
         batchIndex = 0
     }
@@ -754,7 +799,16 @@ final class UpdateEngine: ObservableObject {
         if skipped > 0 {
             appendLog("→ \(skipped) 个应用装在系统目录，自动更新需要管理员授权，已跳过，可单独点更新")
         }
-        for update in auto {
+        let selfId = Bundle.main.bundleIdentifier
+        let installable = auto.filter { $0.app.bundleId != selfId }
+        if installable.count < auto.count {
+            appendLog("→ 应用搭自身的更新会重启应用，已在最后单独处理")
+        }
+        for update in installable {
+            await install(update, interactive: false)
+        }
+        // 自身放最后：它一退出，前面的队列就跑不完了
+        for update in auto where update.app.bundleId == selfId {
             await install(update, interactive: false)
         }
     }

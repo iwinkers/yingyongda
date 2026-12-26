@@ -57,6 +57,35 @@ enum Headless {
         exit(0)
     }
 
+    /// 真装一次自身：`--self-update`，和列表里点「更新」走同一条 SelfUpdate 链路
+    static func selfUpdate() -> Never {
+        let sema = DispatchSemaphore(value: 0)
+        Task {
+            print("当前版本：\(SelfUpdate.currentVersion)")
+            let result = await SelfUpdate.check()
+            guard case .newer(let v, let hasPackage) = result else {
+                print("没有可更新的版本：\(result.message)")
+                sema.signal(); exit(0)
+            }
+            guard hasPackage, let info = SelfUpdate.pendingRelease else {
+                print("✗ \(v) 没有 zip 安装包")
+                sema.signal(); exit(3)
+            }
+            do {
+                try await SelfUpdate.install(info) { phase in print("  · \(phase)") }
+                print("✓ \(v) 已就绪，即将退出交给替换脚本")
+            } catch {
+                print("✗ 自更新失败：\(error.localizedDescription)")
+                sema.signal(); exit(1)
+            }
+            sema.signal()
+            Thread.sleep(forTimeInterval: 1.2)
+            exit(0)
+        }
+        sema.wait()
+        exit(1)
+    }
+
     /// 逐个应用打印 appcast 结果：`--headless-feeds`
     static func feeds() -> Never {
         let sema = DispatchSemaphore(value: 0)

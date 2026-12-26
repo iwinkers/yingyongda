@@ -59,6 +59,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if args.contains("--self-check") {
             Headless.selfCheck()
         }
+        if args.contains("--self-update") {
+            Headless.selfUpdate()
+        }
         if let idx = args.firstIndex(of: "--plan-uninstall"), idx + 1 < args.count {
             Headless.uninstallPlan(args[idx + 1])
         }

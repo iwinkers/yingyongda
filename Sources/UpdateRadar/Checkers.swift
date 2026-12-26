@@ -493,6 +493,8 @@ enum GitHubChecker {
         "com.youngmister.radio": "iwinkers/radio-mac",
         "com.iwinkers.siji": "iwinkers/siji-menubar",
         "com.iwinkers.launchpad": "iwinkers/launchpad",
+        // 应用搭自己：在列表里也要能检查、能更新
+        "com.iwinkers.updateradar": "iwinkers/yingyongda",
         "com.shaonian.powerbar": "iwinkers/powerbar",
         // 只发 pkg 的第三方开源项目，走 GitHub 直装，别去撞 App Store
         "io.nekohasekai.screensharing": "nekohasekai/open-screen-sharing"
