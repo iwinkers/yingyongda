@@ -56,6 +56,7 @@ struct SettingsView: View {
         }
         .padding(20)
         .frame(width: 560)
+        .fixedSize(horizontal: false, vertical: true)
         .onChange(of: opaqueBackground) { _, _ in
             WindowAppearance.applyToOpenWindows()
         }
@@ -214,18 +215,27 @@ final class SettingsWindowController: NSObject {
     private var window: NSWindow?
     private var engine: UpdateEngine?
 
+    /// 按内容算窗口高度：设下限、也留出屏幕边距，防止内容被压成一行
+    private func sizeToFit(_ w: NSWindow) {
+        guard let cv = w.contentView else { return }
+        let fitting = cv.fittingSize
+        let screenH = (w.screen ?? NSScreen.main)?.visibleFrame.height ?? 900
+        let height = min(max(fitting.height, 320), max(320, screenH - 80))
+        let width = max(560, fitting.width)
+        w.setContentSize(NSSize(width: width, height: height))
+    }
+
     func show(engine newEngine: UpdateEngine? = nil) {
         NSApp.setActivationPolicy(.regular)
         if let e = newEngine, e !== engine {
             engine = e
             if let w = window {
                 w.contentViewController = NSHostingController(rootView: SettingsView(engine: e))
-                if let cv = w.contentView {
-                    w.setContentSize(cv.fittingSize)
-                }
+                sizeToFit(w)
             }
         }
         if let w = window {
+            sizeToFit(w)
             NSApp.activate(ignoringOtherApps: true)
             w.makeKeyAndOrderFront(nil)
             return
@@ -239,9 +249,8 @@ final class SettingsWindowController: NSObject {
         w.titlebarAppearsTransparent = false
         w.isReleasedWhenClosed = false
         w.setFrameAutosaveName("")
-        if let cv = w.contentView {
-            w.setContentSize(cv.fittingSize)
-        }
+        w.contentMinSize = NSSize(width: 560, height: 320)
+        sizeToFit(w)
         w.center()
         window = w
         NSApp.activate(ignoringOtherApps: true)
