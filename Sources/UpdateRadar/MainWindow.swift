@@ -759,8 +759,9 @@ struct AppRowView: View {
     @State private var notesExpanded = false
     @State private var hovering = false
 
-    private var channelTitle: String {
-        guard let update = row.update else { return "已是最新版本" }
+    /// 有更新时显示这条更新从哪来；已在最新的应用不再重复写「已是最新版本」
+    private var channelTitle: String? {
+        guard let update = row.update else { return nil }
         switch update.channel {
         case .appStore: return "App Store"
         case .homebrew: return "Homebrew"
@@ -806,28 +807,30 @@ struct AppRowView: View {
                         .font(.system(size: 17, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    HStack(spacing: 9) {
-                        Text(channelTitle)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        if row.update?.releaseNotes?.isEmpty == false {
-                            // 显式「更新说明」入口，不必右键也能展开
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.15)) { notesExpanded.toggle() }
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Text(notesExpanded ? "收起说明" : "更新说明")
-                                    Image(systemName: notesExpanded ? "chevron.up" : "chevron.down")
-                                        .font(.system(size: 9, weight: .semibold))
+                    if let title = channelTitle {
+                        HStack(spacing: 9) {
+                            Text(title)
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            if row.update?.releaseNotes?.isEmpty == false {
+                                // 显式「更新说明」入口，不必右键也能展开
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.15)) { notesExpanded.toggle() }
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Text(notesExpanded ? "收起说明" : "更新说明")
+                                        Image(systemName: notesExpanded ? "chevron.up" : "chevron.down")
+                                            .font(.system(size: 9, weight: .semibold))
+                                    }
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(Color.accentColor)
+                                    .contentShape(Rectangle())
                                 }
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(Color.accentColor)
-                                .contentShape(Rectangle())
+                                .buttonStyle(.plain)
+                                .focusable(false)
+                                .help(notesExpanded ? "收起这次的更新内容" : "看看这个版本改了什么")
                             }
-                            .buttonStyle(.plain)
-                            .focusable(false)
-                            .help(notesExpanded ? "收起这次的更新内容" : "看看这个版本改了什么")
                         }
                     }
                 }
@@ -867,7 +870,8 @@ struct AppRowView: View {
                     .padding(.top, 5)
             }
         }
-        .padding(.vertical, 16)
+        // 没有更新说明这一行时，把行高压回图标高度，避免整页看着空荡荡
+        .padding(.vertical, row.update == nil ? 10 : 16)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color.primary.opacity(hovering && !notesExpanded ? 0.04 : 0))
