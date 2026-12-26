@@ -58,6 +58,8 @@ struct AppUpdate: Identifiable, Hashable {
     var assetSize: Int64? = nil
     /// 更新包字节数（App Store 查询 / HEAD 探测得到，用于列表展示）
     var packageSize: Int64? = nil
+    /// 这一版的发布日期（各渠道能给就给，取不到不显示）
+    var releasedAt: Date? = nil
 
     /// 展示用的包大小：GitHub 附件优先，其次探测值
     var displayBytes: Int64? {
@@ -147,6 +149,8 @@ struct CachedUpdate: Codable {
     let sha256: String?
     /// 更新包大小，重启后仍能显示
     let packageSize: Int64?
+    /// 该版本的发布日期
+    let releasedAt: Date?
 
     init(_ update: AppUpdate) {
         self.app = CachedApp(update.app)
@@ -161,6 +165,7 @@ struct CachedUpdate: Codable {
         self.releaseNotes = update.releaseNotes
         self.sha256 = update.sha256
         self.packageSize = update.displayBytes
+        self.releasedAt = update.releasedAt
     }
 
     var update: AppUpdate? {
@@ -177,7 +182,8 @@ struct CachedUpdate: Codable {
             note: note,
             releaseNotes: releaseNotes,
             sha256: sha256,
-            packageSize: packageSize
+            packageSize: packageSize,
+            releasedAt: releasedAt
         )
     }
 }

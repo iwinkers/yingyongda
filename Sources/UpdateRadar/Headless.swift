@@ -89,8 +89,9 @@ enum Headless {
                 let store = u.storeID.map { " id=\($0)" } ?? ""
                 let kind = AppKind.describe(u.app.path) ?? "?"
                 let size = u.displayBytes.map { SizeText.of($0) } ?? "-"
+                let date = u.releasedAt.map { DateText.short($0) } ?? "-"
                 let url = u.downloadURL.map { " \($0)" } ?? ""
-                print("[\(u.channel.rawValue)|\(auto)] \(u.app.name)  \(u.app.version) → \(u.latestVersion)  [\(kind) \(size)]\(store)\(token)")
+                print("[\(u.channel.rawValue)|\(auto)] \(u.app.name)  \(u.app.version) → \(u.latestVersion)  [\(kind) \(size) \(date)]\(store)\(token)")
                 if !url.isEmpty { print("     包：\(url)") }
             }
             sema.signal()
@@ -120,6 +121,22 @@ enum Headless {
         Task {
             let size = await PackageSize.resolve(urlString)
             print(size.map { "大小：\($0) 字节（\(SizeText.of($0))）" } ?? "大小：取不到")
+            sema.signal()
+        }
+        sema.wait()
+        exit(0)
+    }
+
+    /// 日期自检：`--probe-date <cask token>` 看 Homebrew 渠道能否取到版本日期
+    static func probeDate(_ token: String) -> Never {
+        let sema = DispatchSemaphore(value: 0)
+        Task {
+            if let cask = await HomebrewChecker.fetchCask(token: token) {
+                let date = await HomebrewChecker.releaseDate(for: cask)
+                print("cask=\(cask.token) 版本=\(cask.version) 源=\(cask.rubySourcePath ?? "-") 日期=\(date.map { DateText.short($0) } ?? "取不到")")
+            } else {
+                print("cask=\(token) 取不到")
+            }
             sema.signal()
         }
         sema.wait()

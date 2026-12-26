@@ -88,6 +88,8 @@ struct StoreLookup {
     let fileSize: Int64?
     /// 商店里登记的开发者（个人或公司名）
     let artistName: String?
+    /// 该版本在商店的上架时间
+    let releaseDate: Date?
 }
 
 enum AppStoreChecker {
@@ -117,7 +119,8 @@ enum AppStoreChecker {
                 pageURL: first["trackViewUrl"] as? String,
                 releaseNotes: first["releaseNotes"] as? String,
                 fileSize: fileSize,
-                artistName: first["artistName"] as? String
+                artistName: first["artistName"] as? String,
+                releaseDate: DateParse.iso(first["currentVersionReleaseDate"] as? String)
             )
         }
         return nil
@@ -148,6 +151,8 @@ struct CaskInfo {
     /// 官方安装包直链（dmg / zip）
     let downloadURL: String?
     let sha256: String?
+    /// cask 源文件在 homebrew-cask 仓库里的路径（用来查该版本的收录日期）
+    let rubySourcePath: String?
 }
 
 enum HomebrewChecker {
@@ -208,8 +213,20 @@ enum HomebrewChecker {
             quitBundleIds: quitBundleIds,
             isPkg: isPkg,
             downloadURL: json["url"] as? String,
-            sha256: json["sha256"] as? String
+            sha256: json["sha256"] as? String,
+            rubySourcePath: json["ruby_source_path"] as? String
         )
+    }
+
+    /// 该版本的发布日期：取 homebrew-cask 里这个 cask 文件最近一次提交的时间
+    static func releaseDate(for cask: CaskInfo) async -> Date? {
+        guard let path = cask.rubySourcePath, !path.isEmpty,
+              let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let text = await GitHubChecker.fetchText(
+                  "https://api.github.com/repos/Homebrew/homebrew-cask/commits?path=\(encoded)&per_page=1",
+                  timeout: 15)
+        else { return nil }
+        return DateParse.iso(GitHubChecker.firstMatch(#""date"\s*:\s*"([^"]+)""#, in: text))
     }
 
     private static func names(from value: Any) -> [String] {
@@ -322,6 +339,8 @@ struct AppcastEntry {
     var downloadURL: String?
     /// 该版本的更新说明（appcast 的 description）
     var notes: String? = nil
+    /// appcast 里的发布时间
+    var pubDate: Date? = nil
 }
 
 final class AppcastParser: NSObject, XMLParserDelegate {
@@ -389,6 +408,8 @@ final class AppcastParser: NSObject, XMLParserDelegate {
                 if (current?.shortVersion ?? "").isEmpty, !t.isEmpty {
                     current?.shortVersion = t.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
                 }
+            } else if name == "pubdate" {
+                current?.pubDate = DateParse.rfc822(text)
             }
         }
         if name == "item" {
@@ -456,6 +477,8 @@ struct GHRelease: Codable {
     let notes: String?
     let assetURL: String?
     var assetSize: Int64? = nil
+    /// 该 Release 的发布时间
+    var releasedAt: Date? = nil
 }
 
 /// 自研 App 只在 GitHub 发 Release，没有 App Store / Sparkle / Homebrew 记录，
@@ -596,7 +619,9 @@ enum GitHubChecker {
         let notes = body.isEmpty ? nil : markdownPlainText(body)
         let page = (json["html_url"] as? String) ?? "https://github.com/\(repo)/releases"
 
-        return GHRelease(version: version, pageURL: page, notes: notes, assetURL: pick, assetSize: pickSize)
+        let published = DateParse.iso(json["published_at"] as? String)
+        return GHRelease(version: version, pageURL: page, notes: notes,
+                         assetURL: pick, assetSize: pickSize, releasedAt: published)
     }
 
     // MARK: 网页兜底（无 API 限流）
@@ -706,7 +731,8 @@ enum GitHubChecker {
             version: version,
             pageURL: "https://github.com/\(repo)/releases/tag/\(tag)",
             notes: notes,
-            assetURL: assetURL
+            assetURL: assetURL,
+            releasedAt: DateParse.iso(firstMatch(#"<updated>([^<]+)</updated>"#, in: entry))
         )
     }
 
@@ -739,5 +765,50 @@ enum GitHubChecker {
         s = s.replacingOccurrences(of: "\\[([^\\]]+)\\]\\([^)]*\\)", with: "$1", options: .regularExpression)
         s = s.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+
+/// 各渠道给的日期字符串格式不一样，统一解析成 Date
+enum DateParse {
+    private static let isoFull: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    private static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    private static let rfcFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+        return f
+    }()
+
+    private static let rfcFormatterNoDayName: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        f.dateFormat = "dd MMM yyyy HH:mm:ss Z"
+        return f
+    }()
+
+    static func iso(_ text: String?) -> Date? {
+        guard let text, !text.isEmpty else { return nil }
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return isoFull.date(from: t) ?? isoFractional.date(from: t)
+    }
+
+    static func rfc822(_ text: String?) -> Date? {
+        guard let text else { return nil }
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        return rfcFormatter.date(from: t) ?? rfcFormatterNoDayName.date(from: t)
     }
 }

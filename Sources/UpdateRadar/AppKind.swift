@@ -137,3 +137,17 @@ enum SizeText {
         return formatter.string(fromByteCount: bytes)
     }
 }
+/// 列表里的「更新日期」：今年只写月日，跨年才带年份
+enum DateText {
+    static func short(_ date: Date) -> String {
+        let calendar = Calendar.current
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        if calendar.component(.year, from: date) == calendar.component(.year, from: Date()) {
+            formatter.dateFormat = "M月d日"
+        } else {
+            formatter.dateFormat = "yyyy年M月d日"
+        }
+        return formatter.string(from: date)
+    }
+}

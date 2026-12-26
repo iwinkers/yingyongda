@@ -594,6 +594,7 @@ struct AppRowView: View {
         var parts: [String] = []
         if let kind = AppKind.describe(row.app.path) { parts.append(kind) }
         if let bytes = row.update?.displayBytes { parts.append(SizeText.of(bytes)) }
+        if let date = row.update?.releasedAt { parts.append(DateText.short(date)) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 

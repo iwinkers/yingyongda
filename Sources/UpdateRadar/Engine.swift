@@ -374,7 +374,8 @@ final class UpdateEngine: ObservableObject {
                 canAutoInstall: false,
                 note: isMasInstalled ? "App Store 应用，可一键打开商店更新列表" : "该应用不是在 App Store 下载的，需手动更新",
                 releaseNotes: store.releaseNotes,
-                packageSize: store.fileSize
+                packageSize: store.fileSize,
+                releasedAt: store.releaseDate
             ))
         }
 
@@ -396,7 +397,8 @@ final class UpdateEngine: ObservableObject {
                 canAutoInstall: hasDownload,
                 note: hasDownload ? "官网直链，可自动下载安装" : "仅检测到版本，需手动下载",
                 releaseNotes: sparkle.notes,
-                packageSize: sparkleSize
+                packageSize: sparkleSize,
+                releasedAt: sparkle.pubDate
             ))
         }
 
@@ -421,7 +423,8 @@ final class UpdateEngine: ObservableObject {
                 canAutoInstall: hasAsset,
                 note: hasAsset ? "GitHub Release 直链，可自动下载安装" : "该 Release 没有安装包附件，需到 GitHub 手动下载",
                 releaseNotes: github.notes,
-                assetSize: githubSize
+                assetSize: githubSize,
+                releasedAt: github.releasedAt
             ))
         }
 
@@ -498,7 +501,8 @@ final class UpdateEngine: ObservableObject {
                     ? "安装包需要管理员密码，建议打开官网手动安装"
                     : (canAuto ? "官方安装包直链，可自动下载安装" : "未找到可直接下载的安装包"),
                 sha256: cask.sha256,
-                packageSize: caskSize
+                packageSize: caskSize,
+                releasedAt: await HomebrewChecker.releaseDate(for: cask)
             )
         }
         return nil
