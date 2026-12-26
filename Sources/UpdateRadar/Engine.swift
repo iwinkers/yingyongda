@@ -73,6 +73,10 @@ final class UpdateEngine: ObservableObject {
             if ignoredBundleIds.contains(update.app.bundleId) { return false }
             if Self.isStoreManaged(update.app) { return false }
             if skipAppStore && update.channel == .appStore { return false }
+            // 旧缓存里可能留着「App Store 应用」的错误结论，开源发行版要按 GitHub 重判
+            if update.channel == .appStore,
+               !Self.isStoreManaged(update.app),
+               GitHubChecker.repo(for: update.app) != nil { return false }
             return true
         }
         developers = cached.developers ?? [:]
@@ -339,7 +343,11 @@ final class UpdateEngine: ObservableObject {
             atPath: app.path.appendingPathComponent("Contents/_MASReceipt/receipt").path
         )
 
-        async let storeAsync: StoreLookup? = storeLookup(app: app, skip: skipStore)
+        // 没有商店收据但上游有开源仓库的应用，属于 GitHub 发行版：
+        // 商店里那份是另一个安装包，装不上也替不了，干脆不走商店渠道
+        let foreignStore = !isMasApp && GitHubChecker.repo(for: app) != nil
+
+        async let storeAsync: StoreLookup? = foreignStore ? nil : storeLookup(app: app, skip: skipStore)
         async let sparkleAsync: AppcastEntry? = isMasApp ? nil : sparkleEntry(for: app)
         async let brewAsync: AppUpdate? = isMasApp ? nil : brewCandidate(app: app)
         async let githubAsync: GHRelease? = isMasApp ? nil : githubRelease(for: app)
@@ -351,7 +359,8 @@ final class UpdateEngine: ObservableObject {
 
         var candidates: [AppUpdate] = []
 
-        if let store, compareVersions(local: app.version, remote: store.version) == .newer {
+        if !foreignStore, let store,
+           compareVersions(local: app.version, remote: store.version) == .newer {
             let isMasInstalled = isMasApp || (!store.trackId.isEmpty && masIDs.contains(store.trackId))
             candidates.append(AppUpdate(
                 app: app,
