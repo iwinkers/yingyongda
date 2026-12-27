@@ -762,7 +762,8 @@ struct AppRowView: View {
     var showDeveloper: Bool = true
     var showSelect: Bool = false
     var showAction: Bool = true
-    @State private var notesExpanded = false
+    // 离屏渲染时可以默认展开说明（RENDER_EXPAND_NOTES=1），真实运行一直是收起
+    @State private var notesExpanded = ProcessInfo.processInfo.environment["RENDER_EXPAND_NOTES"] == "1"
     @State private var hovering = false
 
     /// 有更新时显示这条更新从哪来；已在最新的应用不再重复写「已是最新版本」
@@ -971,19 +972,111 @@ struct AppRowView: View {
     }
 
     private func notesBlock(_ notes: String) -> some View {
-        let text = notes
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "[\\n\\u{2028}]{2,}", with: "\n", options: .regularExpression)
-        return Text(text)
-            .font(.system(size: 12.5))
-            .foregroundStyle(.secondary)
-            .lineLimit(6)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .textSelection(.enabled)
+        ReleaseNotesView(text: notes)
+            .padding(.leading, 52)
+            .padding(.trailing, 6)
+            .padding(.top, 9)
+            .padding(.bottom, 3)
     }
 
-    @ViewBuilder
+    /// 更新说明正文：按 Markdown 常见写法轻度排版（标题 / 项目符号 / 段落），
+/// 字号放大到 14pt、行距放宽，避免一坨灰字挤在一起看不清
+struct ReleaseNotesView: View {
+    let text: String
+
+    private enum Block {
+        case heading(String)
+        case bullet(String)
+        case paragraph(String)
+    }
+
+    private var blocks: [Block] {
+        var result: [Block] = []
+        var paragraph: [String] = []
+        func flush() {
+            guard !paragraph.isEmpty else { return }
+            result.append(.paragraph(paragraph.joined(separator: "\n")))
+            paragraph.removeAll()
+        }
+        let normalized = text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\u{2028}", with: "\n")
+
+        for raw in normalized.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { flush(); continue }
+            if line.hasPrefix("#") {
+                let title = line.replacingOccurrences(of: "^#{1,6}\\s*", with: "", options: .regularExpression)
+                if !title.isEmpty {
+                    flush()
+                    result.append(.heading(title))
+                    continue
+                }
+            }
+            if let body = bulletBody(line) {
+                flush()
+                result.append(.bullet(body))
+                continue
+            }
+            if isVersionLine(line) {
+                flush()
+                result.append(.heading(line))
+                continue
+            }
+            paragraph.append(line)
+        }
+        flush()
+        return result
+    }
+
+    private func bulletBody(_ line: String) -> String? {
+        for mark in ["•", "・", "·", "- ", "* "] where line.hasPrefix(mark) {
+            return String(line.dropFirst(mark.count)).trimmingCharacters(in: .whitespaces)
+        }
+        return nil
+    }
+
+    /// 「1.76.7: 改了什么」这类版本号开头的行当小标题
+    private func isVersionLine(_ line: String) -> Bool {
+        line.range(of: "^v?\\d+(\\.\\d+)+[:：]", options: .regularExpression) != nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                switch block {
+                case .heading(let title):
+                    Text(title)
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                case .bullet(let body):
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("•")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text(body)
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(4)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                case .paragraph(let body):
+                    Text(body)
+                        .font(.system(size: 14))
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .textSelection(.enabled)
+    }
+}
+
+@ViewBuilder
     private var actionArea: some View {
         if let update = row.update {
             if let state = engine.installs[update.id] {
