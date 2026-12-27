@@ -15,7 +15,6 @@ struct RowModel: Identifiable {
 enum FilterKind: String, CaseIterable, Identifiable, Hashable {
     case updates
     case latest
-    case store
     case uninstall
     case orphans
     case junk
@@ -30,7 +29,6 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .updates: return "全部可更新"
         case .latest: return "已是最新"
-        case .store: return "地区商店"
         case .uninstall: return "应用程序"
         case .orphans: return "孤立文件"
         case .junk: return "系统垃圾"
@@ -45,7 +43,6 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .updates: return "arrow.down.circle"
         case .latest: return "checkmark.seal"
-        case .store: return "storefront"
         case .uninstall: return "square.grid.2x2"
         case .orphans: return "questionmark.folder"
         case .junk: return "trash"
@@ -60,13 +57,11 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
 /// 侧边栏分组：原生 List 的小标题把入口分类，组内顺序仍可拖动
 enum SidebarGroup: String, CaseIterable {
     case apps
-    case store
     case cleanup
 
     var title: String {
         switch self {
         case .apps: return "应用"
-        case .store: return "商店"
         case .cleanup: return "清理"
         }
     }
@@ -74,7 +69,6 @@ enum SidebarGroup: String, CaseIterable {
     func contains(_ kind: FilterKind) -> Bool {
         switch self {
         case .apps: return kind == .updates || kind == .latest
-        case .store: return kind == .store
         case .cleanup: return [.orphans, .junk, .space, .health, .installers, .duplicates].contains(kind)
         }
     }
@@ -85,7 +79,7 @@ struct MainWindow: View {
     @State private var filter: FilterKind = MainWindow.initialFilter
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     /// 侧边栏顺序（可拖动调整，持久化到 UserDefaults）
-    @AppStorage("sidebarOrder") private var sidebarOrder = "updates,latest,store,uninstall"
+    @AppStorage("sidebarOrder") private var sidebarOrder = "updates,latest"
     /// 侧边栏透明度：1 = 全透（只看桌面毛玻璃），0 = 完全实色挡住桌面
     @AppStorage(WindowAppearance.sidebarKey) private var sidebarTransparency: Double = 1
 
@@ -124,7 +118,7 @@ struct MainWindow: View {
         case .latest: return latestCount
         case .uninstall: return engine.allApps.count
         case .health: return health.issues.count
-        case .store, .orphans, .junk, .space, .installers, .duplicates: return 0
+        case .orphans, .junk, .space, .installers, .duplicates: return 0
         }
     }
 
@@ -445,8 +439,6 @@ struct MainWindow: View {
             pageHeader
             if current == .uninstall {
                 uninstallPage
-            } else if current == .store {
-                StorePage(engine: engine)
             } else if current == .orphans {
                 CleanListPage(hint: "正在查找已卸载应用留下的文件…",
                               loader: { Cleanup.orphans() })
@@ -516,7 +508,6 @@ struct MainWindow: View {
                 ? "共 \(engine.allApps.count) 个应用"
                 : "找到 \(uninstallApps.count) 个应用"
         }
-        if current == .store { return "按地区看 App Store 的价格和上架应用，不动账户" }
         if current == .orphans { return "已卸载应用残留的支持文件、缓存、偏好与容器" }
         if current == .junk { return "应用缓存、日志、废纸篓与开发者文件，可一键清理" }
         if current == .space { return "磁盘与分类占用概览，点开可看位置与释放方式" }
