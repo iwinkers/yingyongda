@@ -122,32 +122,41 @@ enum AppKind {
 }
 
 /// 包大小的展示文本：`62.4 MB`
+/// ByteCountFormatter 创建很贵（Apple 明确说别每次新建），列表每行都要用，所以三档各留一个常驻实例
 enum SizeText {
+    private static let gb: ByteCountFormatter = make(.useGB)
+    private static let mb: ByteCountFormatter = make(.useMB)
+    private static let kb: ByteCountFormatter = make(.useKB)
+
+    private static func make(_ unit: ByteCountFormatter.Units) -> ByteCountFormatter {
+        let f = ByteCountFormatter()
+        f.countStyle = .file          // 跟 Finder 一样按 1000 进制
+        f.includesUnit = true
+        f.allowedUnits = unit
+        return f
+    }
+
     static func of(_ bytes: Int64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file          // 跟 Finder 一样按 1000 进制
-        formatter.includesUnit = true
-        if bytes >= 1_000_000_000 {
-            formatter.allowedUnits = [.useGB]
-        } else if bytes >= 1_000_000 {
-            formatter.allowedUnits = [.useMB]
-        } else {
-            formatter.allowedUnits = [.useKB]
-        }
-        return formatter.string(fromByteCount: bytes)
+        if bytes >= 1_000_000_000 { return gb.string(fromByteCount: bytes) }
+        if bytes >= 1_000_000 { return mb.string(fromByteCount: bytes) }
+        return kb.string(fromByteCount: bytes)
     }
 }
 /// 列表里的「更新日期」：今年只写月日，跨年才带年份
 enum DateText {
+    private static let sameYear: DateFormatter = make("M月d日")
+    private static let otherYear: DateFormatter = make("yyyy年M月d日")
+
+    private static func make(_ format: String) -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = format
+        return f
+    }
+
     static func short(_ date: Date) -> String {
-        let calendar = Calendar.current
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        if calendar.component(.year, from: date) == calendar.component(.year, from: Date()) {
-            formatter.dateFormat = "M月d日"
-        } else {
-            formatter.dateFormat = "yyyy年M月d日"
-        }
-        return formatter.string(from: date)
+        let year = Calendar.current.component(.year, from: date)
+        let now = Calendar.current.component(.year, from: Date())
+        return (year == now ? sameYear : otherYear).string(from: date)
     }
 }

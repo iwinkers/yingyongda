@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               --uninstall <片段>               卸载应用
 
             调试与验收
-              --render-window <png> [--filter updates|latest|health|clean] [--dark]
+              --render-window <png> [--filter updates|latest|uninstall|orphans|junk|space|health|installers|duplicates] [--dark]
               --render-settings <png>
               --render-uninstall <png> <片段>
               --install <片段>                 安装 / 更新指定应用
@@ -120,6 +120,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         Notifier.shared.bootstrap()
+
+        // 开机 20 秒后后台把体检的体积缓存算热（体积要遍历几十万个文件，先算好，
+        // 用户点「应用体检」时就不用等那 10 秒）。已经算过的包会直接命中缓存，几乎不花时间。
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: 20 * 1_000_000_000)
+            let apps = AppScanner.scan()
+            HealthChecker.warmSizes(apps.map { $0.path.path })
+        }
         NotificationCenter.default.addObserver(forName: .radarOpenUpdates, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let engine = self.engine else { return }

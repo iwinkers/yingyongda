@@ -198,6 +198,12 @@ final class HealthChecker: ObservableObject {
             || FileManager.default.fileExists(atPath: url.appendingPathComponent("_MASReceipt/receipt").path)
     }
 
+    /// 后台预热体积缓存：只算体积、不查签名，用户点「应用体检」时体积部分直接命中，
+/// 避免第一次等那 10 秒（体积要遍历几十万个文件，内核层面省不掉）
+    nonisolated static func warmSizes(_ paths: [String]) {
+        _ = diskBytesBatch(paths)
+    }
+
     /// 体积换来的教训：du 递归要 stat 上百万个文件，Xcode 一个包就 4.5 秒。
 /// 所以按「包目录 mtime 没变就沿用上次结果」做持久缓存，变了才分组并发重算。
     nonisolated private static func diskBytesBatch(_ paths: [String]) -> [String: Int64] {
@@ -215,30 +221,21 @@ final class HealthChecker: ObservableObject {
         }
 
         if !todo.isEmpty {
-            let perGroup = 20
-            let groups = stride(from: 0, to: todo.count, by: perGroup).map {
-                Array(todo[$0..<min($0 + perGroup, todo.count)])
-            }
+            // 不再 fork du：自己按 st_blocks 递归累加，并行跑（du 一个进程要 10 秒多）
             let lock = NSLock()
-            DispatchQueue.concurrentPerform(iterations: groups.count) { i in
-                let chunk = groups[i]
-                guard let text = run("/usr/bin/du", ["-sk"] + chunk) else { return }
-                var local: [String: Int64] = [:]
-                for line in text.split(separator: "\n") {
-                    guard let tab = line.firstIndex(of: "\t") else { continue }
-                    let kb = Int64(line[line.startIndex..<tab].trimmingCharacters(in: .whitespaces)) ?? 0
-                    let path = String(line[line.index(after: tab)...])
-                    local[path] = kb * 1024
-                }
+            DispatchQueue.concurrentPerform(iterations: todo.count) { i in
+                let path = todo[i]
+                let bytes = Cleanup.allocatedSize(path)
                 lock.lock()
-                out.merge(local) { current, _ in current }
+                out[path] = bytes
                 lock.unlock()
             }
         }
 
-        // 把这一轮的结果连同 mtime 写回缓存，下一轮直接命中
+        // 把这一轮的结果连同 mtime 写回缓存，下一轮直接命中；
+        // 只记算出来的正数，读不到体积（权限等）就不写，免得把 0 长期缓存住漏报「体积偏大」
         var fresh: [String: SizeEntry] = [:]
-        for (path, bytes) in out {
+        for (path, bytes) in out where bytes > 0 {
             fresh[path] = SizeEntry(mtime: mtimeStamp(path), bytes: bytes)
         }
         saveSizeCache(fresh)

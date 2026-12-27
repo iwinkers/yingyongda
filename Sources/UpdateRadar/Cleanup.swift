@@ -21,11 +21,15 @@ enum Cleanup {
         (path as NSString).abbreviatingWithTildeInPath
     }
 
-    static func humanSize(_ bytes: Int64) -> String {
+    private static let sizeFormatter: ByteCountFormatter = {
         let f = ByteCountFormatter()
         f.countStyle = .file
         f.allowedUnits = [.useMB, .useGB, .useKB]
-        return f.string(fromByteCount: bytes)
+        return f
+    }()
+
+    static func humanSize(_ bytes: Int64) -> String {
+        sizeFormatter.string(fromByteCount: bytes)
     }
 
     // MARK: - 体积
@@ -153,6 +157,37 @@ enum Cleanup {
     }
 
     // MARK: - 孤立文件
+
+    /// 递归累加「实际占用」（st_blocks × 512，口径和 du 一致），不去 .app 这类包外。
+    /// 比 fork 一个 du 进程轻得多，多个包并行跑时能明显缩短体检首次耗时。
+    static func allocatedSize(_ root: String, stopAbove limit: Int64 = Int64.max) -> Int64 {
+        var total: Int64 = 0
+        var stack: [String] = [root]
+        while let current = stack.popLast() {
+            guard let dir = opendir(current) else { continue }
+            while let entry = readdir(dir) {
+                let name = withUnsafePointer(to: entry.pointee.d_name) { raw in
+                    raw.withMemoryRebound(to: CChar.self, capacity: 1024) { String(cString: $0) }
+                }
+                if name == "." || name == ".." { continue }
+                let full = current + "/" + name
+                var st = stat()
+                if lstat(full, &st) != 0 { continue }
+                let mode = st.st_mode & S_IFMT
+                if mode == S_IFDIR {
+                    stack.append(full)
+                } else if mode == S_IFREG {
+                    total += Int64(st.st_blocks) * 512
+                    if total > limit {
+                        closedir(dir)
+                        return total
+                    }
+                }
+            }
+            closedir(dir)
+        }
+        return total
+    }
 
     /// 应用已不在本机、但 ~/Library 里还留着的支持文件 / 缓存 / 偏好 / 容器等
     static func orphans() -> [CleanItem] {
