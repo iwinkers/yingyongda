@@ -221,22 +221,79 @@ enum CurlDownloader {
         enforceSpeed: Bool
     ) async -> (ok: Bool, message: String) {
         try? FileManager.default.removeItem(at: dest)
+        let total: Int64?
+        if let knownTotal {
+            total = knownTotal
+        } else {
+            total = await headContentLength(url: url)
+        }
+        var lastMessage = ""
+        // 1 轮全新下载 + 最多 2 轮 Range 续传：有些官网（Lutra 的 lutranotes.com）
+        // 每次都在 8.0 MB 左右把连接掐断，curl 却以 0 退出，只能靠续传把剩下的补上。
+        for round in 1...3 {
+            if isCancelled(tag) { return (false, "已取消") }
+            let resume = round > 1
+            let r = await curlRun(
+                url: url,
+                to: dest,
+                tag: tag,
+                total: total,
+                progress: progress,
+                enforceSpeed: enforceSpeed && !resume,
+                resume: resume
+            )
+            if isCancelled(tag) { return (false, "已取消") }
+            let size = fileSize(dest)
+            InstallLog.write("下载 \(url.host ?? "") \(url.lastPathComponent.prefix(40)) 第\(round)轮"
+                             + (resume ? "(续传)" : "") + " exit=\(r.exit) size=\(size)")
+            if r.exit == 0 {
+                if let total, total > 0, size > 0, size + 1024 < total {
+                    lastMessage = "安装包下载不完整（\(size / 1024) KB / 应有 \(total / 1024) KB）"
+                    InstallLog.write("下载不完整 \(size)/\(total)，下一轮续传")
+                    continue
+                }
+                progress(1)
+                return (true, "")
+            }
+            lastMessage = r.message.isEmpty ? "下载失败（curl 退出码 \(r.exit)）" : r.message
+            if size > 0, round < 3 {
+                InstallLog.write("下载中断（\(lastMessage)），下一轮续传")
+                continue
+            }
+            return (false, lastMessage)
+        }
+        return (false, lastMessage.isEmpty ? "下载失败" : lastMessage)
+    }
+
+    /// 跑一次 curl。resume=true 时用 `-C -` 从已有字节继续。
+    private static func curlRun(
+        url: URL,
+        to dest: URL,
+        tag: String,
+        total: Int64?,
+        progress: @escaping (Double) -> Void,
+        enforceSpeed: Bool,
+        resume: Bool
+    ) async -> (exit: Int32, message: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
         var args = [
             "-L", "--fail", "--silent", "--show-error",
-            "--retry", enforceSpeed ? "0" : "2", "--retry-delay", "2",
             "--connect-timeout", "30",
             "--max-time", "2700",
             // 不少官网下载服务器（如哔哩哔哩 dl.hdslb.com）会直接拒绝空 UA 的请求，返回 403
-            "-A", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
-            "-o", dest.path
+            "-A", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
         ]
+        if resume {
+            args += ["-C", "-"]
+        } else {
+            args += ["--retry", enforceSpeed ? "0" : "2", "--retry-delay", "2"]
+        }
         if enforceSpeed {
             // 低于 40 KB/s 持续 8 秒就当作这个源不通，交给下一个镜像
             args += ["--speed-limit", "40960", "--speed-time", "8"]
         }
-        args.append(url.absoluteString)
+        args += ["-o", dest.path, url.absoluteString]
         process.arguments = args
         let errPipe = Pipe()
         process.standardError = errPipe
@@ -244,22 +301,15 @@ enum CurlDownloader {
         do {
             try process.run()
         } catch {
-            return (false, error.localizedDescription)
+            return (-1, error.localizedDescription)
         }
         begin(tag: tag, process: process)
 
-        let total: Int64?
-        if let knownTotal {
-            total = knownTotal
-        } else {
-            total = await headContentLength(url: url)
-        }
         while process.isRunning {
             try? await Task.sleep(nanoseconds: 400_000_000)
             if isCancelled(tag) { break }
-            if let total, total > 0,
-               let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path),
-               let size = attrs[.size] as? Int64 {
+            let size = fileSize(dest)
+            if let total, total > 0, size > 0 {
                 progress(min(0.99, Double(size) / Double(total)))
             }
         }
@@ -267,25 +317,13 @@ enum CurlDownloader {
         process.waitUntilExit()
         end(tag: tag)
 
-        if isCancelled(tag) { return (false, "已取消") }
-
-        let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int64) ?? 0
-        InstallLog.write("下载 \(url.host ?? "") \(url.lastPathComponent.prefix(40)) exit=\(process.terminationStatus) size=\(size)")
-
         let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
         let message = String(data: errData, encoding: .utf8) ?? ""
-        if process.terminationStatus == 0 {
-            // curl 0 退出不等于文件完整：HTTP/2 连接被对端提前掐断时它照样返回 0，
-            // 留下一个截断的包（Lutra 0.3.23 就是这样，8.0 MB / 应有 8.9 MB），
-            // 后面 hdiutil 只会报「无法识别映像」。这里按 Content-Length 兜一道。
-            if let total, total > 0, size > 0, size + 1024 < total {
-                InstallLog.write("下载不完整 \(size)/\(total)，换源重试")
-                return (false, "安装包下载不完整（\(size / 1024) KB / 应有 \(total / 1024) KB）")
-            }
-            progress(1)
-            return (true, "")
-        }
-        return (false, message.isEmpty ? "下载失败（curl 退出码 \(process.terminationStatus)）" : message)
+        return (process.terminationStatus, message)
+    }
+
+    private static func fileSize(_ url: URL) -> Int64 {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
     }
 
     private static func headContentLength(url: URL) async -> Int64? {
@@ -301,7 +339,6 @@ enum CurlDownloader {
     }
 }
 
-/// 通过官方安装包直链（dmg / zip）下载并替换安装
     /// 挂载磁盘映像。macOS 26 起会先打一行 hdiutil 弃用 WARNING，但系统新推的
     /// `diskutil image attach` 在本机实测对正常 dmg 也报 "Failed to mount the volume"，
     /// 所以仍用 hdiutil（-noverify 跳过校验，避免大包慢），只把警告从报错里滤掉。
@@ -380,6 +417,7 @@ enum CurlDownloader {
         }
     }
 
+    /// 通过官方安装包直链（dmg / zip）下载并替换安装
     static func installArchive(
         app: InstalledApp,
         downloadURL: String,
