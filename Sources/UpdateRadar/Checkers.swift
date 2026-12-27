@@ -98,7 +98,8 @@ enum AppStoreChecker {
               let encoded = bundleId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
         else { return nil }
 
-        for country in ["cn", "us"] {
+        // 地区跟随「切换商店」里的选择（所选地区优先，cn / us 兜底）
+        for country in StoreRegion.lookupOrder {
             guard let url = URL(string: "https://itunes.apple.com/lookup?bundleId=\(encoded)&country=\(country)") else { continue }
             guard let data = try? await HTTP.data(from: url),
                   let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
