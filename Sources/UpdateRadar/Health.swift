@@ -110,15 +110,21 @@ final class HealthChecker: ObservableObject {
             }
         }
 
-        // 2. 逐个应用查架构、体积、签名、最后改动时间（子进程较慢，分批并发）
-        let batch = 6
+        // 2. 体积先一次性批量算好：91 个包只起几个 du 进程，不逐个 fork
+        let paths = list.map { $0.path.path }
+        let sizeMap = await Task.detached(priority: .userInitiated) {
+            Self.diskBytesBatch(paths)
+        }.value
+
+        // 3. 逐个应用查架构、体积、签名、最后改动时间（子进程较慢，分批并发）
+        let batch = 16
         var index = 0
         while index < list.count {
             let upper = min(index + batch, list.count)
             let slice = Array(list[index..<upper])
             let parts = await withTaskGroup(of: [HealthIssue].self) { group in
                 for app in slice {
-                    group.addTask { Self.inspect(app) }
+                    group.addTask { Self.inspect(app, bytes: sizeMap[app.path.path] ?? 0) }
                 }
                 var out: [HealthIssue] = []
                 for await part in group { out.append(contentsOf: part) }
@@ -146,7 +152,7 @@ final class HealthChecker: ObservableObject {
     }
 
     /// 单个应用的检查，跑在后台线程
-    nonisolated private static func inspect(_ app: InstalledApp) -> [HealthIssue] {
+    nonisolated private static func inspect(_ app: InstalledApp, bytes: Int64) -> [HealthIssue] {
         var out: [HealthIssue] = []
         let url = app.path
 
@@ -161,7 +167,7 @@ final class HealthChecker: ObservableObject {
             break
         }
 
-        let bytes = diskBytes(url)
+        let bytes = bytes
         if bytes > hugeLimit {
             out.append(HealthIssue(id: "huge|\(app.id)", kind: .huge, app: app,
                                    detail: "占了 \(SizeText.of(bytes))"))
@@ -192,24 +198,90 @@ final class HealthChecker: ObservableObject {
             || FileManager.default.fileExists(atPath: url.appendingPathComponent("_MASReceipt/receipt").path)
     }
 
-    /// du -sk 算包占用（KB，按 1024 字节）
-    nonisolated private static func diskBytes(_ url: URL) -> Int64 {
-        guard let out = run("/usr/bin/du", ["-sk", url.path]) else { return 0 }
-        let first = out.split(separator: "\t").first.map(String.init) ?? out
-        guard let kb = Int64(first.trimmingCharacters(in: .whitespaces)) else { return 0 }
-        return kb * 1024
+    /// 体积换来的教训：du 递归要 stat 上百万个文件，Xcode 一个包就 4.5 秒。
+/// 所以按「包目录 mtime 没变就沿用上次结果」做持久缓存，变了才分组并发重算。
+    nonisolated private static func diskBytesBatch(_ paths: [String]) -> [String: Int64] {
+        guard !paths.isEmpty else { return [:] }
+        let cached = loadSizeCache()
+        var out: [String: Int64] = [:]
+        var todo: [String] = []
+        for path in paths {
+            let stamp = mtimeStamp(path)
+            if let hit = cached[path], hit.mtime == stamp {
+                out[path] = hit.bytes
+            } else {
+                todo.append(path)
+            }
+        }
+
+        if !todo.isEmpty {
+            let perGroup = 20
+            let groups = stride(from: 0, to: todo.count, by: perGroup).map {
+                Array(todo[$0..<min($0 + perGroup, todo.count)])
+            }
+            let lock = NSLock()
+            DispatchQueue.concurrentPerform(iterations: groups.count) { i in
+                let chunk = groups[i]
+                guard let text = run("/usr/bin/du", ["-sk"] + chunk) else { return }
+                var local: [String: Int64] = [:]
+                for line in text.split(separator: "\n") {
+                    guard let tab = line.firstIndex(of: "\t") else { continue }
+                    let kb = Int64(line[line.startIndex..<tab].trimmingCharacters(in: .whitespaces)) ?? 0
+                    let path = String(line[line.index(after: tab)...])
+                    local[path] = kb * 1024
+                }
+                lock.lock()
+                out.merge(local) { current, _ in current }
+                lock.unlock()
+            }
+        }
+
+        // 把这一轮的结果连同 mtime 写回缓存，下一轮直接命中
+        var fresh: [String: SizeEntry] = [:]
+        for (path, bytes) in out {
+            fresh[path] = SizeEntry(mtime: mtimeStamp(path), bytes: bytes)
+        }
+        saveSizeCache(fresh)
+        return out
     }
 
-    /// 签名问题判定：
-    /// 1) `codesign -dv` 跑不起来 = 根本没签名；
-    /// 2) `codesign -v` 只有致命错误才算，像「resource envelope is obsolete」这类老式资源封套警告放过。
-    nonisolated private static func signatureProblem(_ url: URL) -> String? {
-        guard let info = process("/usr/bin/codesign", ["-dv", url.path]) else { return nil }
-        info.waitUntilExit()
-        if info.terminationStatus != 0 { return "没有代码签名" }
+    struct SizeEntry: Codable {
+        var mtime: Double
+        var bytes: Int64
+    }
 
-        guard let (check, output) = runCapturing("/usr/bin/codesign", ["-v", url.path]) else { return nil }
-        check.waitUntilExit()
+    /// 包目录的修改时间：应用一被替换就会变，用它当缓存版本号
+    nonisolated private static func mtimeStamp(_ path: String) -> Double {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+        let date = attrs?[.modificationDate] as? Date
+        return date?.timeIntervalSince1970 ?? 0
+    }
+
+    nonisolated private static var sizeCacheURL: URL? {
+        let dir = URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent("Library/Caches/com.iwinkers.updateradar", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("health-sizes.json")
+    }
+
+    nonisolated private static func loadSizeCache() -> [String: SizeEntry] {
+        guard let url = sizeCacheURL,
+              let data = try? Data(contentsOf: url),
+              let map = try? JSONDecoder().decode([String: SizeEntry].self, from: data)
+        else { return [:] }
+        return map
+    }
+
+    nonisolated private static func saveSizeCache(_ map: [String: SizeEntry]) {
+        guard let url = sizeCacheURL, let data = try? JSONEncoder().encode(map) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// 签名问题判定：跑一次 `codesign -v`，从输出判断是「没有签名」还是「签名坏了」；
+    /// 像「resource envelope is obsolete」这类老式资源封套警告放过。
+    /// 全量校验要遍历整个包，Xcode 这种巨包一次要 12 秒，给 3 秒上限，超时按「没发现问题」处理。
+    nonisolated private static func signatureProblem(_ url: URL) -> String? {
+        guard let output = runCapturingTimed("/usr/bin/codesign", ["-v", url.path], timeout: 3) else { return nil }
         let text = output.lowercased()
         if text.contains("not signed at all") { return "没有代码签名" }
         if text.contains("invalid signature")
@@ -230,17 +302,8 @@ final class HealthChecker: ObservableObject {
 
     // MARK: - 子进程
 
-    nonisolated private static func process(_ tool: String, _ args: [String]) -> Process? {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: tool)
-        p.arguments = args
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return nil }
-        return p
-    }
-
-    nonisolated private static func runCapturing(_ tool: String, _ args: [String]) -> (Process, String)? {
+    /// 跑子进程收 stderr，超过 timeout 秒就掐掉并返回 nil（避免一个巨包拖住整轮体检）
+    nonisolated private static func runCapturingTimed(_ tool: String, _ args: [String], timeout: Double) -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = args
@@ -248,8 +311,18 @@ final class HealthChecker: ObservableObject {
         p.standardError = pipe
         p.standardOutput = FileHandle.nullDevice
         do { try p.run() } catch { return nil }
+
+        let deadline = Date().addingTimeInterval(timeout)
+        while p.isRunning {
+            if Date() >= deadline {
+                p.terminate()
+                p.waitUntilExit()
+                return nil
+            }
+            usleep(20_000)
+        }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        return (p, String(data: data, encoding: .utf8) ?? "")
+        return String(data: data, encoding: .utf8) ?? ""
     }
 
     nonisolated private static func run(_ tool: String, _ args: [String]) -> String? {

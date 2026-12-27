@@ -28,6 +28,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = ProcessInfo.processInfo.arguments
+        if args.contains("--help") || args.contains("-h") {
+            print("""
+            应用搭 命令行
+
+            常用
+              --list-apps                     列出扫描到的应用
+              --headless-check                跑一遍更新检查并打印结果
+              --health                        跑一遍应用体检
+              --developers                    列出开发者
+              --self-check / --self-update    检查 / 执行自身更新
+
+            体检与清理
+              --clean <路径>                   清理指定缓存目录
+              --btm-list                      列出后台项目
+              --plan-uninstall <片段>          预览卸载计划
+              --uninstall <片段>               卸载应用
+
+            调试与验收
+              --render-window <png> [--filter updates|latest|health|clean] [--dark]
+              --render-settings <png>
+              --render-uninstall <png> <片段>
+              --install <片段>                 安装 / 更新指定应用
+              --probe-size <片段> / --probe-date <片段>
+            """)
+            exit(0)
+        }
         if let idx = args.firstIndex(of: "--install"), idx + 1 < args.count {
             Headless.installTest(args[idx + 1])
         }
@@ -271,9 +297,28 @@ extension Color {
 }
 
 extension InstalledApp {
+    /// 图标按包路径缓存：列表滚动时 body 会反复取值，每次都问 NSWorkspace 会拖慢滚动
     var icon: NSImage {
-        NSWorkspace.shared.icon(forFile: path.path)
+        AppIconCache.image(for: path)
     }
+}
+
+enum AppIconCache {
+    private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 300
+        return c
+    }()
+
+    static func image(for url: URL) -> NSImage {
+        let key = url.path as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        let img = NSWorkspace.shared.icon(forFile: url.path)
+        cache.setObject(img, forKey: key)
+        return img
+    }
+
+    static func clear() { cache.removeAllObjects() }
 }
 
 struct ChannelBadge: View {

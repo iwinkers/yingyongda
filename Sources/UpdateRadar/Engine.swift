@@ -182,7 +182,9 @@ final class UpdateEngine: ObservableObject {
         phase = .scanning
         activity = "正在扫描已安装的应用…"
 
-        let apps = AppScanner.scan().filter { !ignoredBundleIds.contains($0.bundleId) && !Self.isStoreManaged($0) }
+        // 扫描要遍历目录、读 Info.plist 和 Mach-O 头，丢到后台线程跑，别占着主线程
+        let scanned = await Task.detached(priority: .userInitiated) { AppScanner.scan() }.value
+        let apps = scanned.filter { !ignoredBundleIds.contains($0.bundleId) && !Self.isStoreManaged($0) }
         allApps = apps
 
         if !hasLoadedMAS {
