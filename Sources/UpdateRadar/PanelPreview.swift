@@ -39,7 +39,13 @@ enum PanelPreview {
     /// 用法：UpdateRadar --render-settings /tmp/settings.png
     @MainActor
     static func renderSettings(to path: String) async {
+        if ProcessInfo.processInfo.environment["RENDER_DARK"] == "1" {
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
         let host = NSHostingView(rootView: SettingsView(engine: UpdateEngine()))
+        // 透明底上白字看不见：铺窗口底色，截图才和真窗口一致
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         let fit = host.fittingSize
         host.frame = NSRect(x: 0, y: 0, width: 560, height: max(fit.height, 150))
         host.layoutSubtreeIfNeeded()

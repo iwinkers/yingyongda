@@ -34,10 +34,9 @@ enum WindowAppearance {
     }
 }
 
-/// 设置窗口：目前只有「窗口背景」一项
+/// 设置窗口：外观（侧边栏透明度）与更新（自动更新、通知）
 struct SettingsView: View {
     @ObservedObject var engine: UpdateEngine
-    @AppStorage(WindowAppearance.key) private var opaqueBackground = false
     @AppStorage(WindowAppearance.sidebarKey) private var sidebarTransparency = 1.0
     /// 发现更新时发系统通知
     @AppStorage("notifyUpdates") private var notifyUpdates = true
@@ -46,7 +45,6 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 10) {
                 sectionHeader("外观")
-                windowBackgroundCard
                 sidebarOpacityCard
             }
             VStack(alignment: .leading, spacing: 10) {
@@ -57,9 +55,6 @@ struct SettingsView: View {
         .padding(20)
         .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
-        .onChange(of: opaqueBackground) { _, _ in
-            WindowAppearance.applyToOpenWindows()
-        }
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -77,25 +72,6 @@ struct SettingsView: View {
             .glassCard(radius: 11)
     }
 
-    private var windowBackgroundCard: some View {
-        card {
-            HStack(alignment: .center, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("窗口背景")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text("默认让侧栏透出桌面的毛玻璃。开启后整个窗口不透明，背景里动的东西不会透进来。")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 12)
-                Toggle("", isOn: $opaqueBackground)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-            }
-        }
-    }
-
     private var sidebarOpacityCard: some View {
         card {
             VStack(alignment: .leading, spacing: 8) {
@@ -107,17 +83,11 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 10) {
                     Slider(value: $sidebarTransparency, in: 0...1)
-                        .disabled(opaqueBackground)
                     Text("\(Int((sidebarTransparency * 100).rounded()))%")
                         .font(.system(size: 12))
                         .monospacedDigit()
-                        .foregroundStyle(opaqueBackground ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(.secondary)
                         .frame(width: 42, alignment: .trailing)
-                }
-                if opaqueBackground {
-                    Text("整窗不透明时侧栏已经是实色，这一项暂时不起作用。")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.tertiary)
                 }
             }
         }
@@ -158,42 +128,8 @@ struct SettingsView: View {
                             if value { Notifier.shared.requestAuthorization() }
                         }
                 }
-                Divider()
-                HStack(alignment: .center, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("检查应用更新")
-                            .font(.system(size: 13.5, weight: .semibold))
-                        Text(checkStatusText)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 12)
-                    Button {
-                        Task { await engine.checkAll() }
-                    } label: {
-                        Text(engine.phase.isRunning ? "检查中…" : "立即检查")
-                            .frame(minWidth: 58)
-                    }
-                    .controlSize(.regular)
-                    .disabled(engine.phase.isRunning)
-                }
             }
         }
-    }
-
-    /// 进度与上次检查时间（对象是已装的其它应用，卡片里已有固定说明，这里只报数字）
-    private var checkStatusText: String {
-        let total = engine.allApps.count
-        if engine.phase.isRunning {
-            return engine.activity.isEmpty ? "正在检查…" : engine.activity
-        }
-        let tail = total > 0 ? " · 已装 \(total) 个应用" : ""
-        guard let last = engine.lastCheck else { return "还没检查过" + tail }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "M月d日 HH:mm"
-        return "上次检查 \(f.string(from: last))" + tail
     }
 }
 
