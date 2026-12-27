@@ -30,7 +30,7 @@ enum FilterKind: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .updates: return "全部可更新"
         case .latest: return "已是最新"
-        case .store: return "切换商店"
+        case .store: return "地区商店"
         case .uninstall: return "应用程序"
         case .orphans: return "孤立文件"
         case .junk: return "系统垃圾"
@@ -516,7 +516,7 @@ struct MainWindow: View {
                 ? "共 \(engine.allApps.count) 个应用"
                 : "找到 \(uninstallApps.count) 个应用"
         }
-        if current == .store { return "按所选地区查询 App Store：版本、价格和商店链接" }
+        if current == .store { return "按地区看 App Store 的价格和上架应用，不动账户" }
         if current == .orphans { return "已卸载应用残留的支持文件、缓存、偏好与容器" }
         if current == .junk { return "应用缓存、日志、废纸篓与开发者文件，可一键清理" }
         if current == .space { return "磁盘与分类占用概览，点开可看位置与释放方式" }

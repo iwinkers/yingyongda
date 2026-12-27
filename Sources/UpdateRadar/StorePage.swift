@@ -1,20 +1,32 @@
 import SwiftUI
 import AppKit
 
-/// 「切换商店」：选择应用搭查询 App Store 时使用的地区（版本 / 价格 / 商店链接）。
-/// 这台 Mac 的 App Store 商店由 Apple 账户决定，本地改不了，这里也不去改系统设置。
+/// 「地区商店」：按所选国家/地区看 App Store 里有哪些应用、卖什么价。
+/// 只查该地区的商店目录，不动 Apple 账户，也不改这台的 App Store 商店。
 struct StorePage: View {
     @ObservedObject var engine: UpdateEngine
     @AppStorage(StoreRegion.key) private var regionCode = "cn"
 
-    /// 切换后的即时反馈文字
-    @State private var note: String?
+    @State private var query = ""
+    @State private var results: [StoreSearchItem] = []
+    @State private var searching = false
+    @State private var hint: String?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 regionsCard
-                systemCard
+                searchCard
+                HStack(spacing: 4) {
+                    Text("这台 Mac 的 App Store 商店仍是 Apple 账户所在地区")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    if let name = StoreRegion.appStoreLiveName ?? StoreRegion.systemStorefrontName {
+                        Text("（\(name)）")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
             .padding(.horizontal, RowColumns.contentInset)
             .padding(.top, 6)
@@ -29,7 +41,7 @@ struct StorePage: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("选择地区")
                 .font(.system(size: 15, weight: .semibold))
-            Text("选哪个地区，应用搭就按那个地区的 App Store 目录查版本、价格和商店链接。只影响应用搭自己的查询，不改这台 Mac 的 App Store 商店 —— 商店跟着 Apple 账户走，系统没有只改商店显示的开关。")
+            Text("下面的搜索、价格和上架情况都按这里选的地区查，和这台 Mac 的 App Store 商店无关。")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .lineSpacing(3)
@@ -41,12 +53,6 @@ struct StorePage: View {
                 }
             }
             .padding(.top, 2)
-
-            if let note {
-                Text(note)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -88,48 +94,62 @@ struct StorePage: View {
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(isOn ? "应用搭正在按\(country.name)商店查询" : "按\(country.name)商店查询")
+        .help(isOn ? "搜索结果按\(country.name)商店" : "改成按\(country.name)商店查")
     }
 
-    // MARK: - 这台 Mac 的 App Store
+    // MARK: - 按地区搜应用
 
-    private var systemCard: some View {
+    private var searchCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("这台 Mac 的 App Store")
+            Text("在\(StoreRegion.current.name)商店里找应用")
                 .font(.system(size: 15, weight: .semibold))
-
-            HStack(spacing: 10) {
-                Text("Apple 账户所在地区")
-                    .font(.system(size: 13.5))
-                Spacer(minLength: 8)
-                if let name = StoreRegion.appStoreLiveName ?? StoreRegion.systemStorefrontName {
-                    Text(name)
-                        .font(.system(size: 13.5, weight: .medium))
-                } else {
-                    Text("未读到")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Text("App Store 打开的是账户所在地区的商店，这一点应用搭改不了，也不去改你的系统设置。要换商店只有两条路：App Store 里点左下角账户 →「账户设置」→「更改国家或地区」，或用另一个地区的 Apple ID 重新登录。")
+            Text("能查到只在该地区上架的 App，价格也是该地区的货币；点结果复制它的商店链接。")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 8) {
+                TextField("搜索应用，例如 MacFamilyTree", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13.5))
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .glassCard(radius: 9)
+                    .onSubmit { Task { await search() } }
+
                 Button {
-                    openAppStore()
+                    Task { await search() }
                 } label: {
-                    Text("打开 App Store")
+                    Text(searching ? "搜索中…" : "搜索")
                         .font(.system(size: 13.5, weight: .medium))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
-                        .frame(minWidth: 132)
+                        .frame(minWidth: 64)
                         .glassCard(radius: 9)
                 }
                 .buttonStyle(.plain)
+                .disabled(searching || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .opacity(searching ? 0.6 : 1)
+            }
+
+            if let hint {
+                Text(hint)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+            }
+
+            if !results.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(results) { item in
+                        Button {
+                            copyLink(item)
+                        } label: {
+                            searchRow(item)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
         }
         .padding(16)
@@ -137,15 +157,92 @@ struct StorePage: View {
         .glassCard(radius: 12)
     }
 
+    private func searchRow(_ item: StoreSearchItem) -> some View {
+        HStack(spacing: 11) {
+            Group {
+                if let url = item.artworkURL {
+                    AsyncImage(url: url) { image in
+                        image.resizable().interpolation(.high)
+                    } placeholder: {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.quaternary)
+                    }
+                } else {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.quaternary)
+                }
+            }
+            .frame(width: 34, height: 34)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.trackName)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .lineLimit(1)
+                Text(item.subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Text(item.priceText)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .help("复制它在\(StoreRegion.current.name)商店的链接")
+    }
+
     // MARK: - 交互
 
     private func choose(_ country: StoreCountry) {
         StoreRegion.set(country.code)
-        note = "已记下\(country.name)：之后按\(country.name)商店查版本、价格和商店链接。"
+        results = []
+        hint = "已改成按\(country.name)商店查，重新搜索即可。"
     }
 
-    private func openAppStore() {
-        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/App Store.app"))
+    private func copyLink(_ item: StoreSearchItem) {
+        let cc = StoreRegion.current.code
+        let link = "https://apps.apple.com/\(cc)/app/id\(item.trackId)"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(link, forType: .string)
+        hint = "已复制「\(item.trackName)」在\(StoreRegion.current.name)商店的链接"
+    }
+
+    @MainActor
+    private func search() async {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return }
+        let cc = StoreRegion.current.code
+        let name = StoreRegion.current.name
+        searching = true
+        hint = "正在查\(name)商店…"
+        defer { searching = false }
+
+        var comps = URLComponents(string: "https://itunes.apple.com/search")!
+        comps.queryItems = [
+            URLQueryItem(name: "term", value: term),
+            URLQueryItem(name: "country", value: cc),
+            URLQueryItem(name: "entity", value: "software"),
+            URLQueryItem(name: "limit", value: "30"),
+        ]
+        guard let url = comps.url else { return }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 20
+        do {
+            let (data, _) = try await URLSession.shared.data(for: req)
+            let decoded = try JSONDecoder().decode(StoreSearchResponse.self, from: data)
+            results = decoded.results
+            if results.isEmpty {
+                hint = "\(name)商店里没找到「\(term)」"
+            } else {
+                hint = "\(name)商店里找到 \(results.count) 个「\(term)」的结果"
+            }
+        } catch {
+            results = []
+            hint = "查询失败：\(error.localizedDescription)"
+        }
     }
 
     private func regionChip(_ text: String, size: CGFloat) -> some View {
@@ -157,5 +254,39 @@ struct StorePage: View {
                 RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
                     .fill(.quaternary)
             )
+    }
+}
+
+// MARK: - 搜索接口
+
+private struct StoreSearchResponse: Decodable {
+    let results: [StoreSearchItem]
+}
+
+private struct StoreSearchItem: Decodable, Identifiable {
+    let trackId: Int64
+    let trackName: String
+    let sellerName: String?
+    let formattedPrice: String?
+    let version: String?
+    let artworkUrl60: String?
+
+    var id: Int64 { trackId }
+
+    var artworkURL: URL? {
+        artworkUrl60.flatMap { URL(string: $0) }
+    }
+
+    /// 副标题：开发者 · 版本
+    var subtitle: String {
+        var parts: [String] = []
+        if let sellerName, !sellerName.isEmpty { parts.append(sellerName) }
+        if let version, !version.isEmpty { parts.append("v\(version)") }
+        return parts.joined(separator: " · ")
+    }
+
+    var priceText: String {
+        if let formattedPrice, !formattedPrice.isEmpty { return formattedPrice }
+        return "免费"
     }
 }
