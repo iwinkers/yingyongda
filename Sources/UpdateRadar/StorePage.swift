@@ -231,10 +231,11 @@ struct StorePage: View {
                 Button {
                     openAppStore()
                 } label: {
-                    Text(storeButtonTitle)
+                    Text("打开 App Store")
                         .font(.system(size: 13.5, weight: .medium))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
+                        .frame(minWidth: 132)
                         .glassCard(radius: 9)
                 }
                 .buttonStyle(.plain)
@@ -242,10 +243,11 @@ struct StorePage: View {
                 Button {
                     openWebStore(regionCode)
                 } label: {
-                    Text("看\(StoreRegion.current.name)商店网页")
+                    Text("看商店网页")
                         .font(.system(size: 13.5, weight: .medium))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
+                        .frame(minWidth: 104)
                         .glassCard(radius: 9)
                 }
                 .buttonStyle(.plain)
@@ -270,14 +272,6 @@ struct StorePage: View {
         } else {
             note = "已记下\(country.name)，但本机商店标识写入失败，App Store 可能仍按账户地区显示。"
         }
-    }
-
-    /// 本机商店与所选地区一致时只是「打开」，不一致时按钮自己写明会先切换
-    private var storeButtonTitle: String {
-        if StoreRegion.systemStorefrontID == StoreRegion.storefrontID(for: regionCode) {
-            return "打开 App Store"
-        }
-        return "切到\(StoreRegion.current.name)商店并打开"
     }
 
     private func openAppStore() {
