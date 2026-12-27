@@ -91,10 +91,75 @@ enum Cleanup {
         return true
     }
 
+    // MARK: - 扫描结果缓存（在栏目间来回切时不重复扫盘）
+
+    private static let scanLock = NSLock()
+    private static var scanCache: [String: (Date, [CleanItem])] = [:]
+    private static var groupCache: (Date, [DuplicateGroup])?
+    private static let scanTTL: TimeInterval = 300
+
+    /// 清理完一批文件后要让缓存失效，否则切回来还看得见旧列表
+    static func invalidateScanCache() {
+        scanLock.lock()
+        scanCache.removeAll()
+        groupCache = nil
+        scanLock.unlock()
+    }
+
+    private static func cachedScan(_ key: String, _ work: () -> [CleanItem]) -> [CleanItem] {
+        scanLock.lock()
+        if let hit = scanCache[key], Date().timeIntervalSince(hit.0) < scanTTL {
+            scanLock.unlock()
+            return hit.1
+        }
+        scanLock.unlock()
+        let result = work()
+        scanLock.lock(); scanCache[key] = (Date(), result); scanLock.unlock()
+        return result
+    }
+
+    /// 用 POSIX readdir + lstat 遍历目录，替代 FileManager.enumerator。
+    /// enumerator 会把每个文件的 URL 与资源值缓存起来，几万个文件就能吃到 800 MB；
+    /// 这里只回传路径、大小、修改时间，内存基本恒定。visit 返回 false 可中途停止。
+    static func walkFiles(root: String, visit: (String, Int64, Date) -> Bool) {
+        let packageExts: Set<String> = ["app", "framework", "bundle", "plugin", "appex",
+                                        "xcodeproj", "xcworkspace", "playground", "photoslibrary"]
+        var stack: [String] = [root]
+        while let current = stack.popLast() {
+            guard let dir = opendir(current) else { continue }
+            while let entry = readdir(dir) {
+                let name = withUnsafePointer(to: entry.pointee.d_name) { raw in
+                    raw.withMemoryRebound(to: CChar.self, capacity: 1024) { String(cString: $0) }
+                }
+                if name == "." || name == ".." || name.hasPrefix(".") { continue }
+                let full = current + "/" + name
+                var st = stat()
+                if lstat(full, &st) != 0 { continue }
+                let mode = st.st_mode & S_IFMT
+                if mode == S_IFDIR {
+                    // 与原 enumerator 的 skipsPackageDescendants 保持一致：不钻进 .app 这类包里
+                    let dirExt = (name as NSString).pathExtension.lowercased()
+                    if !packageExts.contains(dirExt) { stack.append(full) }
+                } else if mode == S_IFREG {
+                    let mtime = Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec))
+                    if !visit(full, Int64(st.st_size), mtime) {
+                        closedir(dir)
+                        return
+                    }
+                }
+            }
+            closedir(dir)
+        }
+    }
+
     // MARK: - 孤立文件
 
     /// 应用已不在本机、但 ~/Library 里还留着的支持文件 / 缓存 / 偏好 / 容器等
     static func orphans() -> [CleanItem] {
+        cachedScan("orphans") { orphansScan() }
+    }
+
+    private static func orphansScan() -> [CleanItem] {
         let installed = installedBundleIds()
         let lib = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library", isDirectory: true)
 
@@ -147,6 +212,10 @@ enum Cleanup {
     // MARK: - 安装器与备份
 
     static func installersAndBackups() -> [CleanItem] {
+        cachedScan("installers") { installersAndBackupsScan() }
+    }
+
+    private static func installersAndBackupsScan() -> [CleanItem] {
         let home = fm.homeDirectoryForCurrentUser
         let roots = [
             home.appendingPathComponent("Downloads"),
@@ -161,30 +230,25 @@ enum Cleanup {
         var out: [CleanItem] = []
         var seen = Set<String>()
         for root in roots {
-            guard let en = fm.enumerator(at: root,
-                                         includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
-                                         options: [.skipsHiddenFiles, .skipsPackageDescendants],
-                                         errorHandler: { _, _ in true }) else { continue }
-            for case let f as URL in en {
-                guard let v = try? f.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey]),
-                      v.isRegularFile == true else { continue }
-                let ext = f.pathExtension.lowercased()
+            guard fm.fileExists(atPath: root.path) else { continue }
+            walkFiles(root: root.path) { path, size, mtime in
+                let name = (path as NSString).lastPathComponent
+                let ext = (path as NSString).pathExtension.lowercased()
                 if ext == "zip" {
-                    let lower = f.lastPathComponent.lowercased()
-                    guard zipKeywords.contains(where: { lower.contains($0) }) else { continue }
+                    let lower = name.lowercased()
+                    guard zipKeywords.contains(where: { lower.contains($0) }) else { return true }
                 } else if !installExts.contains(ext) {
-                    continue
+                    return true
                 }
-                guard !seen.contains(f.path) else { continue }
-                seen.insert(f.path)
-                let size = size(of: f)
-                guard size > 1_000_000 else { continue }
-                let date = v.contentModificationDate?.formatted(date: .abbreviated, time: .omitted) ?? ""
-                out.append(CleanItem(id: f.path,
-                                     name: f.lastPathComponent,
-                                     path: f.path,
+                guard size > 1_000_000, !seen.contains(path) else { return true }
+                seen.insert(path)
+                let date = mtime.formatted(date: .abbreviated, time: .omitted)
+                out.append(CleanItem(id: path,
+                                     name: name,
+                                     path: path,
                                      size: size,
                                      detail: "安装包 · \(date)"))
+                return true
             }
         }
 
@@ -218,8 +282,12 @@ enum Cleanup {
         defer { try? h.close() }
         var hasher = SHA256()
         while true {
-            guard let data = try? h.read(upToCount: 1 << 20), !data.isEmpty else { break }
-            hasher.update(data: data)
+            let eof = autoreleasepool { () -> Bool in
+                guard let data = try? h.read(upToCount: 1 << 20), !data.isEmpty else { return true }
+                data.withUnsafeBytes { hasher.update(bufferPointer: $0) }
+                return false
+            }
+            if eof { break }
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
@@ -234,55 +302,62 @@ enum Cleanup {
         var extraSize: Int64 { size * Int64(max(0, files.count - 1)) }
     }
 
-    /// 在常用目录里找内容完全相同的文件，按组返回全部位置（含保留的那一份），方便逐份比较
-    static func duplicateGroups() -> [DuplicateGroup] {
-        let home = fm.homeDirectoryForCurrentUser
-        let roots = ["Desktop", "Downloads", "Documents", "Movies", "Music", "Pictures"]
-            .map { home.appendingPathComponent($0) }
-
-        var bySize: [Int64: [URL]] = [:]
-        for root in roots {
-            guard let en = fm.enumerator(at: root,
-                                         includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
-                                         options: [.skipsHiddenFiles, .skipsPackageDescendants],
-                                         errorHandler: { _, _ in true }) else { continue }
-            var depth = 0
-            for case let f as URL in en {
-                depth += 1
-                if depth > 40_000 { break }
-                guard let v = try? f.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                      v.isRegularFile == true else { continue }
-                let size = Int64(v.fileSize ?? 0)
-                guard size >= 1_000_000 else { continue }
-                bySize[size, default: []].append(f)
+    /// 在常用目录里找内容完全相同的文件，按组返回全部位置（含保留的那一份），方便逐份比较。
+        /// 索引里只存路径字符串：之前存 URL，几万个文件时内存涨到 900 MB 以上，换字符串后只有几十 MB。
+        static func duplicateGroups() -> [DuplicateGroup] {
+            scanLock.lock()
+            if let hit = groupCache, Date().timeIntervalSince(hit.0) < scanTTL {
+                scanLock.unlock()
+                return hit.1
             }
+            scanLock.unlock()
+            let result = duplicateGroupsScan()
+            scanLock.lock(); groupCache = (Date(), result); scanLock.unlock()
+            return result
         }
 
-        var out: [DuplicateGroup] = []
-        for (size, urls) in bySize where urls.count > 1 {
-            var byHash: [String: [URL]] = [:]
-            for u in urls {
-                let h = sha256(u)
-                guard !h.isEmpty else { continue }
-                byHash[h, default: []].append(u)
-            }
-            for (digest, group) in byHash where group.count > 1 {
-                let sorted = group.sorted { $0.path < $1.path }
-                let keeper = sorted[0]
-                let files = sorted.map { u in
-                    CleanItem(id: u.path,
-                              name: u.lastPathComponent,
-                              path: u.path,
-                              size: size,
-                              detail: "与「\(keeper.lastPathComponent)」相同 · 共 \(group.count) 份")
+        private static func duplicateGroupsScan() -> [DuplicateGroup] {
+            let home = fm.homeDirectoryForCurrentUser
+            let roots = ["Desktop", "Downloads", "Documents", "Movies", "Music", "Pictures"]
+                .map { home.appendingPathComponent($0) }
+
+            var bySize: [Int64: [String]] = [:]
+            for root in roots {
+                guard fm.fileExists(atPath: root.path) else { continue }
+                var budget = 40_000
+                walkFiles(root: root.path) { path, size, _ in
+                    budget -= 1
+                    guard budget > 0 else { return false }
+                    if size >= 1_000_000 { bySize[size, default: []].append(path) }
+                    return true
                 }
-                out.append(DuplicateGroup(id: digest + "|" + (sorted.first?.path ?? ""),
-                                          size: size,
-                                          files: files))
             }
+
+            var out: [DuplicateGroup] = []
+            for (size, paths) in bySize where paths.count > 1 {
+                var byHash: [String: [String]] = [:]
+                for p in paths {
+                    let h = sha256(URL(fileURLWithPath: p))
+                    guard !h.isEmpty else { continue }
+                    byHash[h, default: []].append(p)
+                }
+                for (digest, group) in byHash where group.count > 1 {
+                    let sorted = group.sorted()
+                    let keeper = (sorted[0] as NSString).lastPathComponent
+                    let files = sorted.map { p in
+                        CleanItem(id: p,
+                                  name: (p as NSString).lastPathComponent,
+                                  path: p,
+                                  size: size,
+                                  detail: "与「\(keeper)」相同 · 共 \(group.count) 份")
+                    }
+                    out.append(DuplicateGroup(id: digest + "|" + (sorted.first ?? ""),
+                                              size: size,
+                                              files: files))
+                }
+            }
+            return out.sorted { $0.extraSize > $1.extraSize }
         }
-        return out.sorted { $0.extraSize > $1.extraSize }
-    }
 
     /// 只列出「可删的重复份」，保留一份（命令行等场景用）
     static func duplicates() -> [CleanItem] {
@@ -713,6 +788,7 @@ enum Cleanup {
                 continue
             }
         }
+        if count > 0 { invalidateScanCache() }
         return (count, freed)
     }
 }

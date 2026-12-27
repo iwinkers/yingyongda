@@ -297,9 +297,10 @@ extension Color {
 }
 
 extension InstalledApp {
-    /// 图标按包路径缓存：列表滚动时 body 会反复取值，每次都问 NSWorkspace 会拖慢滚动
+    /// 图标按「包路径 + 版本」缓存：列表滚动时 body 会反复取值，每次都问 NSWorkspace 会拖慢滚动；
+    /// 带上版本号，应用更新换了图标后也能自动失效
     var icon: NSImage {
-        AppIconCache.image(for: path)
+        AppIconCache.image(for: path, version: version)
     }
 }
 
@@ -310,8 +311,8 @@ enum AppIconCache {
         return c
     }()
 
-    static func image(for url: URL) -> NSImage {
-        let key = url.path as NSString
+    static func image(for url: URL, version: String = "") -> NSImage {
+        let key = "\(url.path)|\(version)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
         let img = NSWorkspace.shared.icon(forFile: url.path)
         cache.setObject(img, forKey: key)
