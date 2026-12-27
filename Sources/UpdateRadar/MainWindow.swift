@@ -516,7 +516,7 @@ struct MainWindow: View {
                 ? "共 \(engine.allApps.count) 个应用"
                 : "找到 \(uninstallApps.count) 个应用"
         }
-        if current == .store { return "按所选地区切换本机 App Store 商店：不改账号，只改商店显示" }
+        if current == .store { return "按所选地区查询 App Store：版本、价格和商店链接" }
         if current == .orphans { return "已卸载应用残留的支持文件、缓存、偏好与容器" }
         if current == .junk { return "应用缓存、日志、废纸篓与开发者文件，可一键清理" }
         if current == .space { return "磁盘与分类占用概览，点开可看位置与释放方式" }
