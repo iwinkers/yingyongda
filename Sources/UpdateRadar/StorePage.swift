@@ -103,7 +103,7 @@ struct StorePage: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("在\(StoreRegion.current.name)商店里找应用")
                 .font(.system(size: 15, weight: .semibold))
-            Text("能查到只在该地区上架的 App，价格也是该地区的货币；点结果复制它的商店链接。")
+            Text("能查到只在该地区上架的 App，价格也是该地区的货币；点结果就在 App Store 里打开它的当地商店页面。")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .lineSpacing(3)
@@ -143,11 +143,15 @@ struct StorePage: View {
                 VStack(spacing: 6) {
                     ForEach(results) { item in
                         Button {
-                            copyLink(item)
+                            openInAppStore(item)
                         } label: {
                             searchRow(item)
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("在 App Store 打开") { openInAppStore(item) }
+                            Button("复制商店链接") { copyLink(item) }
+                        }
                     }
                 }
             }
@@ -191,7 +195,7 @@ struct StorePage: View {
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .help("复制它在\(StoreRegion.current.name)商店的链接")
+        .help("在 App Store 打开它在\(StoreRegion.current.name)商店的页面")
     }
 
     // MARK: - 交互
@@ -203,11 +207,21 @@ struct StorePage: View {
     }
 
     private func copyLink(_ item: StoreSearchItem) {
-        let cc = StoreRegion.current.code
-        let link = "https://apps.apple.com/\(cc)/app/id\(item.trackId)"
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(link, forType: .string)
+        NSPasteboard.general.setString(storeLink(item), forType: .string)
         hint = "已复制「\(item.trackName)」在\(StoreRegion.current.name)商店的链接"
+    }
+
+    /// 用 App Store 打开它在当前所选地区的商店页面
+    private func openInAppStore(_ item: StoreSearchItem) {
+        let name = StoreRegion.current.name
+        guard let url = URL(string: "macappstore://" + storeLink(item)) else { return }
+        NSWorkspace.shared.open(url)
+        hint = "正在 App Store 里打开「\(item.trackName)」的\(name)商店页面"
+    }
+
+    private func storeLink(_ item: StoreSearchItem) -> String {
+        "apps.apple.com/\(StoreRegion.current.code)/app/id\(item.trackId)"
     }
 
     @MainActor
