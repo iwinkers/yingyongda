@@ -10,14 +10,9 @@ struct StorePage: View {
     /// 切换后的即时反馈文字
     @State private var note: String?
 
-    private var selected: StoreCountry {
-        StoreRegion.country(code: regionCode) ?? StoreRegion.all[0]
-    }
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                currentCard
                 regionsCard
                 systemCard
             }
@@ -26,52 +21,6 @@ struct StorePage: View {
             .padding(.bottom, 28)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    // MARK: - 当前地区
-
-    private var currentCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 12) {
-                regionChip(selected.chip, size: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("当前查询地区：\(selected.name)")
-                        .font(.system(size: 16, weight: .semibold))
-                    Text(selected.currencyText)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 12)
-                Button {
-                    note = nil
-                    Task { await engine.checkAll() }
-                } label: {
-                    Text("用这个地区重新检查")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .glassCard(radius: 9)
-                }
-                .buttonStyle(.plain)
-                .disabled(engine.phase.isRunning)
-                .opacity(engine.phase.isRunning ? 0.5 : 1)
-            }
-
-            Text("检查 App Store 应用的版本、开发者与商店链接时，都按这个地区查询。系统 App Store 本身的地区由 Apple 账户决定，这里不切换账号，也不修改任何系统设置。")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let note {
-                Text(note)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard(radius: 12)
     }
 
     // MARK: - 地区选择
@@ -92,6 +41,12 @@ struct StorePage: View {
                 }
             }
             .padding(.top, 2)
+
+            if let note {
+                Text(note)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
