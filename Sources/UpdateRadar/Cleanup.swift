@@ -575,7 +575,7 @@ enum Cleanup {
 
         func p(_ rel: String) -> String { home.appendingPathComponent(rel).path }
 
-        var seeds: [SpaceEntry] = [
+        let seeds: [SpaceEntry] = [
             SpaceEntry(id: "aerials", name: "航拍墙纸", group: "媒体",
                        note: "由其自己的 App 或工具管理", size: 0,
                        paths: [p("Library/Application Support/com.apple.wallpaper/aerials/videos"),

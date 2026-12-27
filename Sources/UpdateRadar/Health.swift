@@ -198,10 +198,15 @@ final class HealthChecker: ObservableObject {
             || FileManager.default.fileExists(atPath: url.appendingPathComponent("_MASReceipt/receipt").path)
     }
 
-    /// 后台预热体积缓存：只算体积、不查签名，用户点「应用体检」时体积部分直接命中，
-/// 避免第一次等那 10 秒（体积要遍历几十万个文件，内核层面省不掉）
+    /// 后台预热：体积 + 签名结论都先算好并落缓存，用户点「应用体检」时基本只剩读缓存，
+/// 避免第一次等那十几秒（体积要遍历几十万个文件、codesign 要验每个签名，都省不掉）
     nonisolated static func warmSizes(_ paths: [String]) {
         _ = diskBytesBatch(paths)
+        // 签名结论一样按包 mtime 缓存，这里顺带把没缓存过的验一遍
+        DispatchQueue.concurrentPerform(iterations: paths.count) { i in
+            let url = URL(fileURLWithPath: paths[i])
+            if !hasReceipt(url) { _ = signatureProblem(url) }
+        }
     }
 
     /// 体积换来的教训：du 递归要 stat 上百万个文件，Xcode 一个包就 4.5 秒。
@@ -274,19 +279,63 @@ final class HealthChecker: ObservableObject {
         try? data.write(to: url, options: .atomic)
     }
 
+    // MARK: - 签名结论缓存
+
+    struct SignEntry: Codable {
+        var mtime: Double
+        /// nil 表示验过、没问题
+        var problem: String?
+    }
+
+    nonisolated private static let signLock = NSLock()
+
+    nonisolated private static var signCacheURL: URL? {
+        sizeCacheURL?.deletingLastPathComponent().appendingPathComponent("health-signs.json")
+    }
+
+    nonisolated private static func loadSignCache() -> [String: SignEntry] {
+        guard let url = signCacheURL,
+              let data = try? Data(contentsOf: url),
+              let map = try? JSONDecoder().decode([String: SignEntry].self, from: data)
+        else { return [:] }
+        return map
+    }
+
+    nonisolated private static func saveSignCache(_ map: [String: SignEntry]) {
+        guard let url = signCacheURL, let data = try? JSONEncoder().encode(map) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
     /// 签名问题判定：跑一次 `codesign -v`，从输出判断是「没有签名」还是「签名坏了」；
     /// 像「resource envelope is obsolete」这类老式资源封套警告放过。
     /// 全量校验要遍历整个包，Xcode 这种巨包一次要 12 秒，给 3 秒上限，超时按「没发现问题」处理。
+    /// 结论按「包目录 mtime 没变就沿用」持久缓存：签名不会无故变化，没必要每次体检都重验。
     nonisolated private static func signatureProblem(_ url: URL) -> String? {
-        guard let output = runCapturingTimed("/usr/bin/codesign", ["-v", url.path], timeout: 3) else { return nil }
+        let key = url.path
+        let stamp = mtimeStamp(key)
+        signLock.lock()
+        let hit = loadSignCache()[key]
+        signLock.unlock()
+        if let hit, hit.mtime == stamp { return hit.problem }
+
+        // 超时（巨包）说明没验完，这种情况不写缓存，下次再来
+        guard let output = runCapturingTimed("/usr/bin/codesign", ["-v", key], timeout: 3) else { return nil }
         let text = output.lowercased()
-        if text.contains("not signed at all") { return "没有代码签名" }
-        if text.contains("invalid signature")
+        var problem: String?
+        if text.contains("not signed at all") {
+            problem = "没有代码签名"
+        } else if text.contains("invalid signature")
             || text.contains("sealed resource is missing or invalid")
             || text.contains("cssmerr") {
-            return "签名已损坏或被改动过"
+            problem = "签名已损坏或被改动过"
         }
-        return nil
+
+        signLock.lock()
+        var map = loadSignCache()
+        map[key] = SignEntry(mtime: stamp, problem: problem)
+        saveSignCache(map)
+        signLock.unlock()
+        return problem
     }
 
     /// 打包时被打成 1980 年的时间戳没有参考价值，早于 2001 年就当取不到
