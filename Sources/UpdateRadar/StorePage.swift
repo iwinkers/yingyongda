@@ -135,8 +135,9 @@ struct StorePage: View {
     private func choose(_ country: StoreCountry) {
         guard country.code != regionCode else { return }
         StoreRegion.set(country.code)
-        note = "已切换到\(country.name)商店，正在按该地区重新检查…"
-        Task { await engine.checkAll() }
+        // 切地区只记下选择，不触发检查：查一轮所有应用要几十秒，
+        // 在「切换商店」页里没有任何理由去扫可更新应用
+        note = "已切换到\(country.name)商店。之后检查 App Store 应用时按该地区查询，这里不会立刻重新扫一遍。"
     }
 
     private func openAppStore() {
