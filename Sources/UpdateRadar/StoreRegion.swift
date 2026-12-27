@@ -106,12 +106,49 @@ enum StoreRegion {
 
     static func storefrontID(for code: String) -> String? { storefrontIDs[code] }
 
-    /// 本机标识的后半截（语言/店面细分，例如 18,42），换地区时原样保留
+    /// 本机标识的后半截（语言/店面细分，例如 18,42），换地区时原样保留。
+    /// 优先用 App Store 账户缓存里的后缀（App Store 真正发请求时用的那个），
+    /// 例如「143470-18,13」的「18,13」；拿不到才退回 itunesstored 里的后缀。
     static var systemStorefrontSuffix: String? {
+        if let probe = appStoreAccountStorefront,
+           let dash = probe.firstIndex(of: "-") {
+            let s = String(probe[probe.index(after: dash)...])
+            if !s.isEmpty { return s }
+        }
         guard let raw = systemStorefrontIdentifier,
               let dash = raw.firstIndex(of: "-") else { return nil }
         let s = String(raw[raw.index(after: dash)...])
         return s.isEmpty ? nil : s
+    }
+
+    /// App Store 自己缓存的账户商店标识（含平台后缀），来自 appstorecomponentsd
+    static var appStoreAccountStorefront: String? {
+        let path = ("~/Library/Preferences/com.apple.appstorecomponentsd.plist" as NSString).expandingTildeInPath
+        guard let dict = NSDictionary(contentsOfFile: path),
+              let blob = dict["RebootstrapTrigger_lastAccountState"] as? Data,
+              let state = try? PropertyListSerialization.propertyList(from: blob, format: nil) as? [String: Any],
+              let value = state["storefrontID"] as? String,
+              !value.isEmpty
+        else { return nil }
+        return value
+    }
+
+    /// 清掉 App Store 缓存的账户状态，让它在下次启动时按当前标识重新探测商店
+    static func resetAppStoreProbeCache() {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+        task.arguments = ["delete", "com.apple.appstorecomponentsd", "RebootstrapTrigger_lastAccountState"]
+        try? task.run()
+        task.waitUntilExit()
+    }
+
+    /// App Store 现在实际在用的商店地区名（按它缓存的账户商店标识判断）
+    static var appStoreLiveName: String? {
+        guard let probe = appStoreAccountStorefront,
+              let head = probe.split(separator: "-").first.map(String.init),
+              let name = storefrontNames[head]
+        else { return nil }
+        return "\(name)（\(head)）"
     }
 
     /// 把本机商店标识的地区换成该地区。只动商店显示，不碰账户。
@@ -132,11 +169,17 @@ enum StoreRegion {
     }
 
     static var systemStorefrontIdentifier: String? {
+        // 走 cfprefsd 读，刚写完就能读到最新值（直接读文件会被落盘延迟坑到）
+        let value = CFPreferencesCopyAppValue(
+            "AccountsNotificationPlugin.ActiveStorefrontIdentifier" as CFString,
+            "com.apple.itunesstored" as CFString
+        ) as? String
+        if let value, !value.isEmpty { return value }
         let path = ("~/Library/Preferences/com.apple.itunesstored.plist" as NSString).expandingTildeInPath
         guard let dict = NSDictionary(contentsOfFile: path) as? [String: Any],
-              let value = dict["AccountsNotificationPlugin.ActiveStorefrontIdentifier"] as? String,
-              !value.isEmpty
+              let fallback = dict["AccountsNotificationPlugin.ActiveStorefrontIdentifier"] as? String,
+              !fallback.isEmpty
         else { return nil }
-        return value
+        return fallback
     }
 }

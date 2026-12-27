@@ -99,17 +99,16 @@ struct StorePage: View {
                 .font(.system(size: 15, weight: .semibold))
 
             HStack(spacing: 10) {
-                Text("这台 Mac 的 App Store 商店")
+                Text("App Store 当前商店")
                     .font(.system(size: 13.5))
                 Spacer(minLength: 8)
-                if let name = StoreRegion.systemStorefrontName {
-                    Text("\(name)（\(StoreRegion.systemStorefrontID ?? "")）")
+                if let name = StoreRegion.appStoreLiveName {
+                    Text(name)
                         .font(.system(size: 13.5, weight: .medium))
                 } else {
-                    Text(StoreRegion.systemStorefrontIdentifier ?? "未读到")
-                        .font(.system(size: 13, design: .monospaced))
+                    Text("未读到")
+                        .font(.system(size: 13))
                         .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
                 }
             }
 
@@ -151,7 +150,7 @@ struct StorePage: View {
         StoreRegion.set(country.code)
         // 写本机商店标识并让 App Store 按新地区重开；不触发全量检查
         if StoreRegion.applySystemStorefront(country.code) {
-            note = "已切换到\(country.name)商店：打开 App Store 就是\(country.name)商店（账户的购买地区不变）。"
+            note = "已切到\(country.name)商店，正在重启 App Store 让它按新地区刷新。"
             restartAppStore(openAfter: false)
         } else {
             note = "已记下\(country.name)，但本机商店标识写入失败，App Store 可能仍按账户地区显示。"
@@ -168,13 +167,15 @@ struct StorePage: View {
         let running = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.AppStore").isEmpty
         NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.AppStore")
             .forEach { $0.terminate() }
-        for agent in ["appstoreagent", "storekitagent"] {
+        for agent in ["appstoreagent", "storekitagent", "appstorecomponentsd"] {
             let task = Process()
             task.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
             task.arguments = [agent]
             try? task.run()
             task.waitUntilExit()
         }
+        // 清掉 App Store 缓存的账户商店状态，逼它按新标识重新探测
+        StoreRegion.resetAppStoreProbeCache()
         guard openAfter || running else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/App Store.app"))
