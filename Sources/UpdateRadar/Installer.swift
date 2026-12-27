@@ -275,6 +275,13 @@ enum CurlDownloader {
         let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
         let message = String(data: errData, encoding: .utf8) ?? ""
         if process.terminationStatus == 0 {
+            // curl 0 退出不等于文件完整：HTTP/2 连接被对端提前掐断时它照样返回 0，
+            // 留下一个截断的包（Lutra 0.3.23 就是这样，8.0 MB / 应有 8.9 MB），
+            // 后面 hdiutil 只会报「无法识别映像」。这里按 Content-Length 兜一道。
+            if let total, total > 0, size > 0, size + 1024 < total {
+                InstallLog.write("下载不完整 \(size)/\(total)，换源重试")
+                return (false, "安装包下载不完整（\(size / 1024) KB / 应有 \(total / 1024) KB）")
+            }
             progress(1)
             return (true, "")
         }
@@ -295,6 +302,31 @@ enum CurlDownloader {
 }
 
 /// 通过官方安装包直链（dmg / zip）下载并替换安装
+    /// 挂载磁盘映像。macOS 26 起会先打一行 hdiutil 弃用 WARNING，但系统新推的
+    /// `diskutil image attach` 在本机实测对正常 dmg 也报 "Failed to mount the volume"，
+    /// 所以仍用 hdiutil（-noverify 跳过校验，避免大包慢），只把警告从报错里滤掉。
+    private static func attachImage(_ archive: URL, to mountPoint: URL) async -> (ok: Bool, output: String) {
+        let r = await Shell.run("/usr/bin/hdiutil", [
+            "attach", "-nobrowse", "-readonly", "-noverify",
+            "-mountpoint", mountPoint.path, archive.path
+        ])
+        return (r.code == 0, r.output)
+    }
+
+    /// 挂载失败时给一句人话，不要把弃用警告当原因抛给用户
+    private static func imageErrorMessage(_ output: String) -> String {
+        let lines = output
+            .split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.contains("WARNING") && !$0.contains("deprecated") }
+        let tail = lines.suffix(2).joined(separator: "；")
+        if tail.contains("无法识别映像") || tail.contains("not recognized")
+            || tail.contains("attach failed") || tail.contains("已损坏") || tail.contains("corrupt") {
+            return "安装包不完整或已损坏，请重试"
+        }
+        return tail.isEmpty ? "磁盘映像挂载失败，请重试" : tail
+    }
+
     /// 清理上次异常退出遗留的磁盘映像挂载（Homebrew dmg / 本应用 mnt），否则 attach 会报「资源忙」
     /// 清理历史安装残留（上次异常退出/被强杀留下的下载包与解包目录），
     /// 正常结束时 installArchive 自己会删，这里只兜底启动时清理一次
@@ -453,23 +485,17 @@ enum CurlDownloader {
             let mountPoint = work.appendingPathComponent("mnt", isDirectory: true)
             try fm.createDirectory(at: mountPoint, withIntermediateDirectories: true)
             await detachStaleMounts()
-            var attach = await Shell.run("/usr/bin/hdiutil", [
-                "attach", "-nobrowse", "-readonly", "-noverify",
-                "-mountpoint", mountPoint.path, archive.path
-            ])
-            if attach.code != 0 {
+            var attach = await attachImage(archive, to: mountPoint)
+            if !attach.ok {
                 // 常见原因：上次安装异常退出留下的挂载占着卷，清理后重试一次
                 InstallLog.write("attach 第一次失败：\(attach.output.suffix(200))")
                 await detachStaleMounts()
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
-                attach = await Shell.run("/usr/bin/hdiutil", [
-                    "attach", "-nobrowse", "-readonly", "-noverify",
-                    "-mountpoint", mountPoint.path, archive.path
-                ])
+                attach = await attachImage(archive, to: mountPoint)
             }
-            guard attach.code == 0 else {
+            guard attach.ok else {
                 InstallLog.write("attach 最终失败：\(attach.output.suffix(300))")
-                throw InstallError.unpackFailed(attach.output.suffix(300).description)
+                throw InstallError.unpackFailed(imageErrorMessage(attach.output))
             }
             mounted = mountPoint.path
 

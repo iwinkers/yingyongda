@@ -709,6 +709,7 @@ final class UpdateEngine: ObservableObject {
             app: update.app,
             downloadURL: url,
             expectedVersion: update.latestVersion,
+            expectedBytes: update.displayBytes,
             allowAdmin: allowAdmin
         ) { phase, fraction in
             Task { @MainActor in

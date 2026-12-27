@@ -111,6 +111,8 @@ struct MainWindow: View {
     @State private var detailWidth: CGFloat = 1200
     @FocusState private var searchFocused: Bool
     @State private var selfCheckStatus: String?
+    /// 更新失败的原因（点行内警告图标时弹出来，操作列放不下整段文字）
+    @State private var installFailure: String?
     @State private var selfChecking = false
     @Environment(\.controlActiveState) private var controlActiveState
 
@@ -176,6 +178,14 @@ struct MainWindow: View {
         }
         .sheet(item: $uninstallTarget) { app in
             UninstallSheet(app: app, engine: engine)
+        }
+        .alert("更新失败", isPresented: Binding(
+            get: { installFailure != nil },
+            set: { if !$0 { installFailure = nil } }
+        ), presenting: installFailure) { _ in
+            Button("好", role: .cancel) {}
+        } message: { text in
+            Text(text)
         }
     }
 
@@ -570,7 +580,8 @@ struct MainWindow: View {
                             AppRowView(row: row, engine: engine,
                                        showKind: detailWidth >= 760, showDeveloper: detailWidth >= 880,
                                        showSelect: current == .updates,
-                                       showAction: current == .updates)
+                                       showAction: current == .updates,
+                                       onShowFailure: { installFailure = $0 })
                                 .padding(.vertical, 8)
                                 .padding(.horizontal, RowColumns.contentInset)
                         }
@@ -771,6 +782,8 @@ struct AppRowView: View {
     var showDeveloper: Bool = true
     var showSelect: Bool = false
     var showAction: Bool = true
+    /// 更新失败时把完整原因交给主窗口弹窗（操作列放不下整段文字）
+    var onShowFailure: (String) -> Void = { _ in }
     // 离屏渲染时可以默认展开说明（RENDER_EXPAND_NOTES=1），真实运行一直是收起
     @State private var notesExpanded = ProcessInfo.processInfo.environment["RENDER_EXPAND_NOTES"] == "1"
     @State private var hovering = false
@@ -1110,19 +1123,21 @@ struct ReleaseNotesView: View {
                     }
                     .help(state.phase)
                 } else if state.failed {
+                    // 操作列只有 112pt：不再把长长的失败原因塞进来（会被压成「解包…」），
+                    // 只放一个可点的警告图标 + 重试，完整原因点开看
                     HStack(spacing: 7) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.orange)
-                        if !state.message.isEmpty {
-                            Text(state.message)
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(maxWidth: 40, alignment: .trailing)
-                                .help(state.message)
+                        Button {
+                            onShowFailure(state.message.isEmpty ? "更新失败，没有更多信息" : state.message)
+                        } label: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 14))
+                                .foregroundStyle(.orange)
+                                .frame(width: 20, height: 20)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                        .help("更新失败，点开看原因")
                         Button("重试") {
                             engine.installs[update.id] = nil
                             Task { await engine.install(update) }
