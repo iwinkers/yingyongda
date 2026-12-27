@@ -97,6 +97,40 @@ enum StoreRegion {
     }
 
     /// 系统 App Store 的商店标识（由 Apple 账户所在地区决定，这里只读）
+    /// 各地区在系统商店标识里的前缀（Apple 的 AppleStoreCountry 常量）
+    static let storefrontIDs: [String: String] = [
+        "cn": "143465", "hk": "143463", "tw": "143470", "us": "143441",
+        "jp": "143462", "kr": "143466", "sg": "143464", "gb": "143444",
+        "de": "143443", "fr": "143442", "ca": "143455", "au": "143460",
+    ]
+
+    static func storefrontID(for code: String) -> String? { storefrontIDs[code] }
+
+    /// 本机标识的后半截（语言/店面细分，例如 18,42），换地区时原样保留
+    static var systemStorefrontSuffix: String? {
+        guard let raw = systemStorefrontIdentifier,
+              let dash = raw.firstIndex(of: "-") else { return nil }
+        let s = String(raw[raw.index(after: dash)...])
+        return s.isEmpty ? nil : s
+    }
+
+    /// 把本机商店标识的地区换成该地区。只动商店显示，不碰账户。
+    @discardableResult
+    static func applySystemStorefront(_ code: String) -> Bool {
+        guard let id = storefrontID(for: code) else { return false }
+        let value = systemStorefrontSuffix.map { "\(id)-\($0)" } ?? id
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+        task.arguments = ["write", "com.apple.itunesstored",
+                          "AccountsNotificationPlugin.ActiveStorefrontIdentifier", "-string", value]
+        do {
+            try task.run()
+            task.waitUntilExit()
+        } catch { return false }
+        guard task.terminationStatus == 0 else { return false }
+        return systemStorefrontID == id
+    }
+
     static var systemStorefrontIdentifier: String? {
         let path = ("~/Library/Preferences/com.apple.itunesstored.plist" as NSString).expandingTildeInPath
         guard let dict = NSDictionary(contentsOfFile: path) as? [String: Any],

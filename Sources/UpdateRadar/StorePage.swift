@@ -35,7 +35,7 @@ struct StorePage: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("选择地区")
                 .font(.system(size: 15, weight: .semibold))
-            Text("App Store 在不同地区上架的应用、价格和版本可能不同。这里选的地区决定应用搭按哪个地区查版本、价格和商店链接，也会用在下面的搜索里；系统 App Store 本体的地区由 Apple 账户决定，不受这里影响。")
+            Text("App Store 在不同地区上架的应用、价格和版本可能不同。点下面某个地区，应用搭会把本机的 App Store 商店切到那个地区：查版本、查价格、下面的搜索，以及打开 App Store 看到的商店都按它来；你的 Apple 账户和购买地区不变。")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .lineSpacing(3)
@@ -201,7 +201,7 @@ struct StorePage: View {
                 .font(.system(size: 15, weight: .semibold))
 
             HStack(spacing: 10) {
-                Text("你的 Apple 账户在")
+                Text("这台 Mac 的 App Store 商店")
                     .font(.system(size: 13.5))
                 Spacer(minLength: 8)
                 if let name = StoreRegion.systemStorefrontName {
@@ -215,13 +215,13 @@ struct StorePage: View {
                 }
             }
 
-            Text("系统 App Store 的地区跟着 Apple 账户走：账户在哪个地区，打开 App Store 就是哪个地区的商店，这一点应用搭改不了 —— macOS 没有「只切显示地区、不动账户」的开关（系统里也没有可写的商店地区偏好），上面选的地区只作用于应用搭的查询和搜索。")
+            Text("上面点哪个地区，应用搭就把本机的商店标识改成那个地区，并重启 App Store —— 之后打开 App Store 看到的就是该地区的商店：首页内容、价格货币、上架范围都按那个地区来。")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text("真要换，只有两条路：在 App Store 里点左下角账户 →「账户设置」→「更改国家或地区」（需同意新条款、绑定当地付款方式），或者用另一个地区的 Apple ID 重新登录 App Store。两条都要动账户，所以应用搭不去碰。")
+            Text("这只改商店显示，不动你的 Apple 账户：账户地区和余额都保持原样，左下角仍显示账户自己的地区与货币；买 App、内购和订阅依旧按账户地区结算，跨区购买下载时 App Store 会按账户地区处理。")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .lineSpacing(3)
@@ -231,7 +231,7 @@ struct StorePage: View {
                 Button {
                     openAppStore()
                 } label: {
-                    Text("打开系统 App Store")
+                    Text(storeButtonTitle)
                         .font(.system(size: 13.5, weight: .medium))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
@@ -240,9 +240,9 @@ struct StorePage: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    openWebStore("cn")
+                    openWebStore(regionCode)
                 } label: {
-                    Text("看中国大陆区商店网页")
+                    Text("看\(StoreRegion.current.name)商店网页")
                         .font(.system(size: 13.5, weight: .medium))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
@@ -259,17 +259,48 @@ struct StorePage: View {
     // MARK: - 交互
 
     private func choose(_ country: StoreCountry) {
-        guard country.code != regionCode else { return }
+        // 已选中的地区再点一次也要生效：本机商店可能被别处改回去了
         StoreRegion.set(country.code)
-        // 切地区只记下选择，不触发检查：查一轮所有应用要几十秒，
-        // 在「切换商店」页里没有任何理由去扫可更新应用
-        note = "已切换到\(country.name)商店。之后检查 App Store 应用时按该地区查询，这里不会立刻重新扫一遍。"
         results = []
         searchMessage = nil
+        // 写本机商店标识并让 App Store 按新地区重开；不触发全量检查
+        if StoreRegion.applySystemStorefront(country.code) {
+            note = "已切换到\(country.name)商店：打开 App Store 就是\(country.name)商店（账户的购买地区不变）。"
+            restartAppStore(openAfter: false)
+        } else {
+            note = "已记下\(country.name)，但本机商店标识写入失败，App Store 可能仍按账户地区显示。"
+        }
+    }
+
+    /// 本机商店与所选地区一致时只是「打开」，不一致时按钮自己写明会先切换
+    private var storeButtonTitle: String {
+        if StoreRegion.systemStorefrontID == StoreRegion.storefrontID(for: regionCode) {
+            return "打开 App Store"
+        }
+        return "切到\(StoreRegion.current.name)商店并打开"
     }
 
     private func openAppStore() {
-        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/App Store.app"))
+        _ = StoreRegion.applySystemStorefront(regionCode)
+        restartAppStore(openAfter: true)
+    }
+
+    /// 重启 App Store 与其后台代理，让新的商店标识立即生效
+    private func restartAppStore(openAfter: Bool) {
+        let running = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.AppStore").isEmpty
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.AppStore")
+            .forEach { $0.terminate() }
+        for agent in ["appstoreagent", "storekitagent"] {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+            task.arguments = [agent]
+            try? task.run()
+            task.waitUntilExit()
+        }
+        guard openAfter || running else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/App Store.app"))
+        }
     }
 
     private func openWebStore(_ code: String) {
