@@ -342,10 +342,14 @@ struct AppcastEntry {
     var notes: String? = nil
     /// appcast 里的发布时间
     var pubDate: Date? = nil
+    /// 应用主页（item 的 link，取不到时用 channel 的 link）
+    var homepage: String? = nil
 }
 
 final class AppcastParser: NSObject, XMLParserDelegate {
     private(set) var entries: [AppcastEntry] = []
+    /// feed 级 link（通常是应用官网），item 没写 link 时兜底
+    private(set) var channelLink: String?
     private var current: AppcastEntry?
     private var text = ""
     private var inItem = false
@@ -411,7 +415,13 @@ final class AppcastParser: NSObject, XMLParserDelegate {
                 }
             } else if name == "pubdate" {
                 current?.pubDate = DateParse.rfc822(text)
+            } else if name == "link" {
+                let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty { current?.homepage = t }
             }
+        } else if name == "link", channelLink == nil {
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.hasPrefix("http") { channelLink = t }
         }
         if name == "item" {
             if let c = current, !c.shortVersion.isEmpty {
@@ -435,16 +445,21 @@ enum SparkleChecker {
         for attempt in 0..<2 {
             guard let url = URL(string: feedURL) else { return nil }
             if let data = try? await HTTP.data(from: url, timeout: 25) {
-                let entries = AppcastParser().parse(data)
+                let parser = AppcastParser()
+                let entries = parser.parse(data)
                 guard !entries.isEmpty else { return nil }
                 // 不把测试版当正式更新：优先在稳定版里挑最新
                 let stable = entries.filter { !isPrerelease($0.shortVersion) }
                 let pool = stable.isEmpty ? entries : stable
                 // max(by:) 的闭包语义是「a 排在 b 之前（a 比 b 旧）」，
                 // compareVersions(local:remote:) 返回 .newer 才表示 b 比 a 新
-                return pool.max { a, b in
+                var best = pool.max { a, b in
                     compareVersions(local: a.shortVersion, remote: b.shortVersion) == .newer
                 }
+                if (best?.homepage ?? "").isEmpty {
+                    best?.homepage = parser.channelLink
+                }
+                return best
             }
             if attempt == 0 {
                 try? await Task.sleep(nanoseconds: 600_000_000)

@@ -926,6 +926,11 @@ struct AppRowView: View {
             }
             if let page = row.update?.pageURL, let url = URL(string: page) {
                 Button("打开官网页面") { NSWorkspace.shared.open(url) }
+            }
+            if let dl = row.update?.downloadURL, let url = URL(string: dl) {
+                Button("打开下载页") { NSWorkspace.shared.open(url) }
+            }
+            if row.update?.pageURL != nil || row.update?.downloadURL != nil {
                 Divider()
             }
             if row.update?.channel == .appStore {

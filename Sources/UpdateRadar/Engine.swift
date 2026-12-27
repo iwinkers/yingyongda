@@ -412,7 +412,7 @@ final class UpdateEngine: ObservableObject {
                 storeID: nil,
                 caskToken: nil,
                 downloadURL: sparkle.downloadURL,
-                pageURL: nil,
+                pageURL: sparkle.homepage,
                 canAutoInstall: hasDownload,
                 note: hasDownload ? "官网直链，可自动下载安装" : "仅检测到版本，需手动下载",
                 releaseNotes: sparkle.notes,

@@ -149,6 +149,7 @@ enum Headless {
                 let url = u.downloadURL.map { " \($0)" } ?? ""
                 print("[\(u.channel.rawValue)|\(auto)] \(u.app.name)  \(u.app.version) → \(u.latestVersion)  [\(kind) \(size) \(date)]\(store)\(token)")
                 if !url.isEmpty { print("     包：\(url)") }
+                if let page = u.pageURL { print("     页：\(page)") }
             }
             sema.signal()
         }
