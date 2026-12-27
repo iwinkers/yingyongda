@@ -137,18 +137,6 @@ struct StorePage: View {
                         .glassCard(radius: 9)
                 }
                 .buttonStyle(.plain)
-
-                Button {
-                    openWebStore(regionCode)
-                } label: {
-                    Text("看商店网页")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .frame(minWidth: 104)
-                        .glassCard(radius: 9)
-                }
-                .buttonStyle(.plain)
             }
         }
         .padding(16)
@@ -191,11 +179,6 @@ struct StorePage: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/App Store.app"))
         }
-    }
-
-    private func openWebStore(_ code: String) {
-        guard let url = URL(string: "https://apps.apple.com/\(code)/") else { return }
-        NSWorkspace.shared.open(url)
     }
 
     private func regionChip(_ text: String, size: CGFloat) -> some View {
