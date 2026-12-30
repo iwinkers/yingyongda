@@ -7,9 +7,11 @@ CONFIG="${1:-release}"
 APP="应用搭.app"
 
 echo "▸ 编译 ($CONFIG)…"
-swift build -c "$CONFIG" --product UpdateRadar
+# --disable-sandbox：SPM 沙盒会拦截平台路径的 swift-plugin-server（exec 报 Operation not permitted，
+# 导致 SwiftUI 的 @State 等宏找不到实现），关闭沙盒后宏插件在进程内正常加载。
+swift build -c "$CONFIG" --product UpdateRadar --disable-sandbox
 
-BIN_PATH="$(swift build -c "$CONFIG" --product UpdateRadar --show-bin-path)/UpdateRadar"
+BIN_PATH="$(swift build -c "$CONFIG" --product UpdateRadar --show-bin-path --disable-sandbox)/UpdateRadar"
 if [ ! -f "$BIN_PATH" ]; then
   echo "✗ 未找到编译产物：$BIN_PATH"
   exit 1

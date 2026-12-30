@@ -1484,37 +1484,13 @@ struct BrandIcon: View {
 }
 
 /// 侧栏毛玻璃：采样窗口背后的桌面
-/// 侧边栏品牌区右侧的刷新按钮：图标与按下旋转动画对齐「启动台」的重启按钮
-/// （SF Symbol arrow.clockwise、17pt medium、按下转一整圈 0.42s、缓动 0.28/0/0.2/1）
+/// 侧边栏品牌区右侧的刷新按钮：与会计助手、市井同一套品牌区图标写法——
+/// 纯 SF Symbol、secondary 色、无圆形背景/填充/描边，15pt medium、24×24 命中区。
 private struct SidebarRefreshButton: View {
     @ObservedObject var engine: UpdateEngine
     @State private var angle: Double = 0
-    @State private var hovering = false
-    @Environment(\.colorScheme) private var scheme
 
     private var running: Bool { engine.phase.isRunning }
-
-    @ViewBuilder
-    private var label: some View {
-        if #available(macOS 26.0, *) {
-            Image(systemName: "arrow.clockwise")
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(.secondary)
-                .rotationEffect(.degrees(angle))
-                .frame(width: 34, height: 34)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .contentShape(Circle())
-        } else {
-            Image(systemName: "arrow.clockwise")
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(.secondary)
-                .rotationEffect(.degrees(angle))
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(fill))
-                .overlay(Circle().strokeBorder(border, lineWidth: 0.9))
-                .contentShape(Circle())
-        }
-    }
 
     var body: some View {
         Button {
@@ -1522,7 +1498,12 @@ private struct SidebarRefreshButton: View {
             angle += 360
             Task { await engine.checkAll() }
         } label: {
-            label
+            Image(systemName: "arrow.clockwise")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.secondary)
+                .rotationEffect(.degrees(angle))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .focusable(false)
@@ -1530,19 +1511,9 @@ private struct SidebarRefreshButton: View {
         .opacity(running ? 0.5 : 1)
         .animation(.timingCurve(0.28, 0, 0.2, 1, duration: 0.42), value: angle)
         .onHover { inside in
-            hovering = inside
             if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
         }
         .help(running ? "正在检查…" : "立即检查应用更新")
-    }
-
-    private var fill: Color {
-        if scheme == .dark { return Color.white.opacity(hovering ? 0.22 : 0.14) }
-        return Color.black.opacity(hovering ? 0.13 : 0.07)
-    }
-
-    private var border: Color {
-        scheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.12)
     }
 }
 
