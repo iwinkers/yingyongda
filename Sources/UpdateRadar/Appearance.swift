@@ -42,93 +42,133 @@ struct SettingsView: View {
     @AppStorage("notifyUpdates") private var notifyUpdates = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeader("外观")
-                sidebarOpacityCard
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                sectionHeader("更新")
-                updateCard
-            }
-        }
-        .padding(20)
-        .frame(width: 560)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .padding(.leading, 2)
-    }
-
-    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        content()
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard(radius: 11)
-    }
-
-    private var sidebarOpacityCard: some View {
-        card {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("侧边栏透明度")
-                    .font(.system(size: 13.5, weight: .semibold))
-                Text("往右更透，左侧边栏只看得到桌面的毛玻璃；往左更实，一直到完全挡住桌面。")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 10) {
-                    Slider(value: $sidebarTransparency, in: 0...1)
-                    Text("\(Int((sidebarTransparency * 100).rounded()))%")
-                        .font(.system(size: 12))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .frame(width: 42, alignment: .trailing)
-                }
-            }
-        }
-    }
-
-    private var updateCard: some View {
-        card {
+        ZStack {
+            SettingsGlassBackground().ignoresSafeArea()
             VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .center, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("自动更新应用")
-                            .font(.system(size: 13.5, weight: .semibold))
-                        Text("发现能一键安装的更新时直接装好；App Store 的仍然只提示去商店。")
+                section("外观") {
+                    HStack(spacing: 12) {
+                        Text("侧边栏透明度")
+                        Spacer(minLength: 12)
+                        GlassSlider(value: $sidebarTransparency)
+                        Text("\(Int((sidebarTransparency * 100).rounded()))%")
                             .font(.system(size: 12))
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(width: 42, alignment: .trailing)
                     }
-                    Spacer(minLength: 12)
-                    Toggle("", isOn: $engine.autoUpdateApps)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
                 }
-                Divider()
-                HStack(alignment: .center, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("发现更新时通知")
-                            .font(.system(size: 13.5, weight: .semibold))
-                        Text("有新版本时弹一条系统通知，点通知直接跳到「全部可更新」；同一个版本只提醒一次。")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 12)
-                    Toggle("", isOn: $notifyUpdates)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                        .onChange(of: notifyUpdates) { _, value in
-                            if value { Notifier.shared.requestAuthorization() }
+                section("更新") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("自动更新应用")
+                            Spacer()
+                            Toggle("", isOn: $engine.autoUpdateApps)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
                         }
+                        HStack {
+                            Text("发现更新时通知")
+                            Spacer()
+                            Toggle("", isOn: $notifyUpdates)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .onChange(of: notifyUpdates) { _, value in
+                                    if value { Notifier.shared.requestAuthorization() }
+                                }
+                        }
+                    }
                 }
             }
+            .padding(18)
+            .frame(width: 380)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            content()
+        }
+    }
+}
+
+/// 设置窗口垫底的系统毛玻璃材料（与主窗口侧栏同源）
+private struct SettingsGlassBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = .underWindowBackground
+        v.blendingMode = .behindWindow
+        v.state = .active
+        return v
+    }
+
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {
+        v.material = .underWindowBackground
+        v.blendingMode = .behindWindow
+    }
+}
+
+/// 液态玻璃滑杆：原生 SwiftUI Slider 的轨道/滑块由系统自绘、不挂玻璃材质，
+/// 这里自绘玻璃轨道与玻璃滑块，拖动驱动绑定；macOS 26 走 glassEffect，低版本退回毛玻璃。
+private struct GlassSlider: View {
+    @Binding var value: Double
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var ratio: Double { min(max(value, 0), 1) }
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let trackH: CGFloat = 5
+            let knob: CGFloat = 16
+            ZStack(alignment: .leading) {
+                track(height: trackH)
+                Capsule()
+                    .fill(Color.accentColor)
+                    .frame(width: max(trackH, w * ratio), height: trackH)
+                knobView(diameter: knob)
+                    .offset(x: w * ratio - knob / 2)
+            }
+            .frame(height: 22)
+            .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+                value = min(max(g.location.x / w, 0), 1)
+            })
+            .accessibilityValue("\(Int(ratio * 100))%")
+        }
+        .frame(width: 140, height: 22)
+    }
+
+    @ViewBuilder
+    private func track(height: CGFloat) -> some View {
+        if #available(macOS 26.0, *) {
+            Capsule()
+                .glassEffect(.regular, in: .capsule)
+                .frame(height: height)
+        } else {
+            Capsule()
+                .fill(.ultraThinMaterial)
+                .frame(height: height)
+        }
+    }
+
+    @ViewBuilder
+    private func knobView(diameter: CGFloat) -> some View {
+        if #available(macOS 26.0, *) {
+            Circle()
+                .glassEffect(.regular, in: .circle)
+                .frame(width: diameter, height: diameter)
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 0.8))
+                .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
+        } else {
+            Circle()
+                .fill(colorScheme == .dark ? Color.white.opacity(0.92) : Color.white)
+                .frame(width: diameter, height: diameter)
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 0.8))
+                .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
         }
     }
 }
@@ -145,8 +185,8 @@ final class SettingsWindowController: NSObject {
         guard let cv = w.contentView else { return }
         let fitting = cv.fittingSize
         let screenH = (w.screen ?? NSScreen.main)?.visibleFrame.height ?? 900
-        let height = min(max(fitting.height, 320), max(320, screenH - 80))
-        let width = max(560, fitting.width)
+        let height = min(max(fitting.height, 100), max(100, screenH - 80))
+        let width = max(380, fitting.width)
         w.setContentSize(NSSize(width: width, height: height))
     }
 
@@ -170,11 +210,13 @@ final class SettingsWindowController: NSObject {
         let host = NSHostingController(rootView: SettingsView(engine: resolved))
         let w = NSWindow(contentViewController: host)
         w.title = "设置"
-        w.styleMask = [.titled, .closable]
-        w.titlebarAppearsTransparent = false
+        w.styleMask = [.titled, .closable, .fullSizeContentView]
+        w.titlebarAppearsTransparent = true
+        w.isOpaque = false
+        w.backgroundColor = .clear
         w.isReleasedWhenClosed = false
         w.setFrameAutosaveName("")
-        w.contentMinSize = NSSize(width: 560, height: 320)
+        w.contentMinSize = NSSize(width: 380, height: 100)
         sizeToFit(w)
         w.center()
         window = w

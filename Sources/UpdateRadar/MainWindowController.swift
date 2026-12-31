@@ -64,7 +64,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         w.titleVisibility = .visible
         w.titlebarAppearsTransparent = true
         w.toolbarStyle = .unified
-        // 常驻系统原生工具栏：标题栏高度恒定，红绿灯位置固定，同时提供系统原生的侧边栏开关
+        // 常驻系统原生工具栏：标题栏高度恒定，红绿灯位置固定
         let toolbar = NSToolbar(identifier: "MainToolbar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
@@ -118,32 +118,10 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
 extension MainWindowController: NSToolbarDelegate {
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .flexibleSpace]
+        [.flexibleSpace]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .flexibleSpace]
-    }
-
-    func toolbar(_ toolbar: NSToolbar,
-                 itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
-                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        guard itemIdentifier == .toggleSidebar else { return nil }
-        let item = NSToolbarItem(itemIdentifier: .toggleSidebar)
-        item.label = "侧边栏"
-        item.paletteLabel = "侧边栏"
-        item.toolTip = "隐藏或显示侧边栏"
-        let button = NSButton(
-            image: NSImage(systemSymbolName: "sidebar.leading", accessibilityDescription: "侧边栏")!,
-            target: self,
-            action: #selector(toggleSidebarFromToolbar(_:))
-        )
-        button.bezelStyle = .toolbar
-        item.view = button
-        return item
-    }
-
-    @objc private func toggleSidebarFromToolbar(_ sender: Any?) {
-        NotificationCenter.default.post(name: .radarToggleSidebar, object: nil)
+        [.flexibleSpace]
     }
 }
