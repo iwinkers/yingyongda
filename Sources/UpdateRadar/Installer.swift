@@ -189,11 +189,13 @@ enum CurlDownloader {
 
     static func download(url: URL, to dest: URL, tag: String, knownTotal: Int64? = nil, progress: @escaping (Double) -> Void) async -> (ok: Bool, message: String) {
         let candidates = mirrorCandidates(for: url)
+        // 多源时先并发短时探活，按实测速度把最快的排前面，避免卡在「慢但没慢到阈值」的源上
+        let ordered = await probeOrder(candidates: candidates, tag: tag)
         var lastMessage = ""
-        for (index, candidate) in candidates.enumerated() {
+        for (index, candidate) in ordered.enumerated() {
             if isCancelled(tag) { return (false, "已取消") }
             // 最后一个源不再卡速度，慢也让它慢慢下完
-            let isLast = index == candidates.count - 1
+            let isLast = index == ordered.count - 1
             let result = await downloadOnce(
                 url: candidate,
                 to: dest,
@@ -205,11 +207,62 @@ enum CurlDownloader {
             if result.ok { return result }
             if result.message == "已取消" || isCancelled(tag) { return (false, "已取消") }
             lastMessage = result.message
-            if index < candidates.count - 1 {
+            if index < ordered.count - 1 {
                 InstallLog.write("下载换源 \(candidate.host ?? "?")\(candidate.path.prefix(40)) 失败，试下一个")
             }
         }
         return (false, lastMessage.isEmpty ? "下载失败" : lastMessage)
+    }
+
+    /// 并发对各候选源做 3 秒短时测速，按平均速度从高到低排序；连不上的排末尾
+    private static func probeOrder(candidates: [URL], tag: String) async -> [URL] {
+        guard candidates.count > 1 else { return candidates }
+        let probed = await withTaskGroup(of: (URL, Double).self) { group in
+            for c in candidates {
+                group.addTask { await probeSpeed(url: c, tag: tag) }
+            }
+            var out: [(URL, Double)] = []
+            for await r in group { out.append(r) }
+            return out
+        }
+        let sorted = probed.sorted { $0.1 > $1.1 }
+        for (u, s) in sorted {
+            InstallLog.write("探活 \(u.host ?? "") \(Int(s)) B/s")
+        }
+        return sorted.map { $0.0 }
+    }
+
+    /// 单个源探活：拉 3 秒，按收到字节数估算速度；失败/无数据记 0
+    private static func probeSpeed(url: URL, tag: String) async -> (URL, Double) {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("probe-\(tag)-\(UUID().uuidString).bin")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let start = Date()
+        _ = await curlProbe(url: url, to: tmp.path)
+        let elapsed = max(Date().timeIntervalSince(start), 0.001)
+        let size = fileSize(tmp)
+        return (url, Double(size) / elapsed)
+    }
+
+    /// 探活用的短时 curl：不登记取消表、不做续传，只取前 3 秒数据
+    private static func curlProbe(url: URL, to destPath: String) async -> Int32 {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+        p.arguments = [
+            "-L", "--fail", "--silent", "--show-error",
+            "--connect-timeout", "6", "--max-time", "3",
+            "-A", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+            "-o", destPath, url.absoluteString
+        ]
+        let errPipe = Pipe()
+        p.standardError = errPipe
+        do {
+            try p.run()
+            p.waitUntilExit()
+            return p.terminationStatus
+        } catch {
+            return -1
+        }
     }
 
     private static func downloadOnce(
@@ -290,8 +343,8 @@ enum CurlDownloader {
             args += ["--retry", enforceSpeed ? "0" : "2", "--retry-delay", "2"]
         }
         if enforceSpeed {
-            // 低于 40 KB/s 持续 8 秒就当作这个源不通，交给下一个镜像
-            args += ["--speed-limit", "40960", "--speed-time", "8"]
+            // 低于 100 KB/s 持续 8 秒就当作这个源不通，交给下一个镜像
+            args += ["--speed-limit", "102400", "--speed-time", "8"]
         }
         args += ["-o", dest.path, url.absoluteString]
         process.arguments = args
