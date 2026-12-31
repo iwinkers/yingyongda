@@ -492,21 +492,10 @@ struct MainWindow: View {
             }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if engine.phase.isRunning {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                                .controlSize(.regular)
-                            Text(engine.activity)
-                                .font(.system(size: 13))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    } else {
-                        // 每个页面都保留一个工具栏项，让标题栏高度恒定，红绿灯与品牌区不会随切页跳动
-                        Color.clear
-                            .frame(width: 24, height: 24)
-                            .accessibilityHidden(true)
-                    }
+                    // 每个页面都保留一个工具栏项，让标题栏高度恒定，红绿灯与品牌区不会随切页跳动
+                    Color.clear
+                        .frame(width: 24, height: 24)
+                        .accessibilityHidden(true)
                 }
             }
     }
@@ -549,21 +538,7 @@ struct MainWindow: View {
 
     @ViewBuilder
     private var content: some View {
-        if engine.phase.isRunning && engine.updates.isEmpty && current != .latest {
-            VStack(spacing: 14) {
-                ProgressView()
-                    .controlSize(.large)
-                Text(engine.activity.isEmpty ? "正在检查更新…" : engine.activity)
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(.secondary)
-                if case .checking(let done, let total) = engine.phase, total > 0 {
-                    ProgressView(value: Double(done) / Double(total))
-                        .progressViewStyle(.linear)
-                        .frame(width: 220)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if rows.isEmpty {
+        if rows.isEmpty {
             emptyState
         } else {
             VStack(spacing: 0) {
@@ -635,7 +610,11 @@ struct MainWindow: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if engine.updates.isEmpty {
+        if engine.phase.isRunning {
+            ContentUnavailableView {
+                Label("正在检查更新…", systemImage: "arrow.clockwise")
+            }
+        } else if engine.updates.isEmpty {
             ContentUnavailableView {
                 Label("全部应用都是最新版本", systemImage: "checkmark.seal")
             } description: {
