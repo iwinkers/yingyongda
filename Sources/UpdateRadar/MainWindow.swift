@@ -812,13 +812,16 @@ struct AppRowView: View {
         AppKind.describe(row.app.path)
     }
 
-    /// 版本下面那行：安装包大小 · 版本发布日期（取不到的就不写）
-    private var metaLine: String? {
-        var parts: [String] = []
-        if let bytes = row.update?.displayBytes { parts.append(SizeText.of(bytes)) }
-        let date = row.update?.releasedAt ?? engine.releaseDates[row.app.id]
-        if let date { parts.append(DateText.short(date)) }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    /// 安装包大小（取不到为 nil）
+    private var metaSize: String? {
+        guard let bytes = row.update?.displayBytes else { return nil }
+        return SizeText.of(bytes)
+    }
+
+    /// 版本发布日期（取不到为 nil）
+    private var metaDate: String? {
+        guard let date = row.update?.releasedAt ?? engine.releaseDates[row.app.id] else { return nil }
+        return DateText.short(date)
     }
 
     var body: some View {
@@ -994,8 +997,14 @@ struct AppRowView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            if let metaLine {
-                Text(metaLine)
+            if let size = metaSize {
+                Text(size)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+            if let date = metaDate {
+                Text(date)
                     .font(.system(size: 12.5))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
