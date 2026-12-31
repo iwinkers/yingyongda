@@ -105,8 +105,17 @@ enum AppScanner {
             version: version,
             build: (dict["CFBundleVersion"] as? String) ?? "",
             path: url,
-            feedURL: feed
+            feedURL: feed,
+            modifiedDate: modifiedDate(url)
         )
+    }
+
+    /// 打包时打成 1980 年时间戳没有参考价值，早于 2001 年就当取不到
+    private static func modifiedDate(_ url: URL) -> Date? {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        guard let date = attrs?[.modificationDate] as? Date else { return nil }
+        guard date > Date(timeIntervalSince1970: 978_307_200) else { return nil }
+        return date
     }
 
     private static func readFeedURL(in dict: [String: Any]) -> String? {

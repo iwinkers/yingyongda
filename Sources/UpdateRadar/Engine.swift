@@ -639,7 +639,8 @@ final class UpdateEngine: ObservableObject {
             let old = allApps[idx]
             allApps[idx] = InstalledApp(
                 id: old.id, name: old.name, bundleId: old.bundleId,
-                version: newVersion, build: old.build, path: old.path, feedURL: old.feedURL
+                version: newVersion, build: old.build, path: old.path, feedURL: old.feedURL,
+                modifiedDate: Date()
             )
         }
         saveCache()

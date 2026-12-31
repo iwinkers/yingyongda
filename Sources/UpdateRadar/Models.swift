@@ -9,6 +9,8 @@ struct InstalledApp: Identifiable, Hashable {
     let build: String
     let path: URL
     let feedURL: String?
+    /// 本地包最近一次改动（安装 / 更新）时间，取不到为 nil
+    let modifiedDate: Date?
 
     static func makeID(bundleId: String, path: URL) -> String {
         bundleId.isEmpty ? path.path : "\(bundleId)|\(path.path)"
@@ -115,6 +117,7 @@ struct CachedApp: Codable {
     let build: String
     let path: String
     let feedURL: String?
+    let modifiedDate: Date?
 
     init(_ app: InstalledApp) {
         self.id = app.id
@@ -124,13 +127,15 @@ struct CachedApp: Codable {
         self.build = app.build
         self.path = app.path.path
         self.feedURL = app.feedURL
+        self.modifiedDate = app.modifiedDate
     }
 
     var app: InstalledApp {
         InstalledApp(
             id: id, name: name, bundleId: bundleId,
             version: version, build: build,
-            path: URL(fileURLWithPath: path), feedURL: feedURL
+            path: URL(fileURLWithPath: path), feedURL: feedURL,
+            modifiedDate: modifiedDate
         )
     }
 }

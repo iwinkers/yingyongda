@@ -134,6 +134,13 @@ struct MainWindow: View {
             list = engine.allApps
                 .filter { !updated.contains($0.id) }
                 .map { RowModel(app: $0, update: nil) }
+                // 按本地包最近更新时间倒序，越近越靠前；取不到时间的排末尾，再按名称兜底
+                .sorted { a, b in
+                    let da = a.app.modifiedDate ?? .distantPast
+                    let db = b.app.modifiedDate ?? .distantPast
+                    if da != db { return da > db }
+                    return a.app.name.localizedStandardCompare(b.app.name) == .orderedAscending
+                }
         } else {
             list = engine.updates.map { RowModel(app: $0.app, update: $0) }
         }
@@ -912,6 +919,10 @@ struct AppRowView: View {
         }
         .contentShape(Rectangle())
         .contextMenu {
+            Button("打开「\(row.app.name)」") {
+                NSWorkspace.shared.open(row.app.path)
+            }
+            Divider()
             if let notes = row.update?.releaseNotes, !notes.isEmpty {
                 Button(notesExpanded ? "收起更新说明" : "查看更新说明") {
                     withAnimation(.easeInOut(duration: 0.15)) { notesExpanded.toggle() }
