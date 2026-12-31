@@ -205,7 +205,7 @@ struct MainWindow: View {
                 sidebarList
             }
         }
-        .navigationSplitViewColumnWidth(232)
+        .navigationSplitViewColumnWidth(246)
     }
 
     /// 列表单独一层，品牌区不再挂在滚动视图的 safeAreaInset 上，
@@ -269,17 +269,8 @@ struct MainWindow: View {
 
     @ViewBuilder
     private func sideRow(_ kind: FilterKind) -> some View {
-        let n = count(kind)
-        Group {
-            if n > 0 {
-                sideLabel(kind)
-                    .badge(n)
-                    .tag(kind)
-            } else {
-                sideLabel(kind)
-                    .tag(kind)
-            }
-        }
+        sideLabel(kind)
+            .tag(kind)
     }
 
     private func iconColor(_ kind: FilterKind) -> AnyShapeStyle {
@@ -291,15 +282,26 @@ struct MainWindow: View {
     }
 
     private func sideLabel(_ kind: FilterKind) -> some View {
-        HStack(spacing: 9) {
+        let n = count(kind)
+        return HStack(spacing: 9) {
             Image(systemName: kind.icon)
                 .font(.system(size: 15))
                 .foregroundStyle(iconColor(kind))
                 .frame(width: 22)
             Text(kind.title)
-                .font(.system(size: 15, weight: .bold))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+            Spacer(minLength: 6)
+            if n > 0 {
+                Text("\(n)")
+                    .font(.system(size: 12.5))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Color.secondary.opacity(0.16)))
+            }
         }
         .padding(.vertical, 7)
     }
@@ -368,6 +370,7 @@ struct MainWindow: View {
                     .help("点击检查「应用搭」自身更新")
                 }
             }
+            .frame(minHeight: 40)
             Spacer(minLength: 0)
             SidebarRefreshButton(engine: engine)
         }
