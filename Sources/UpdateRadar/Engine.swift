@@ -1,6 +1,12 @@
 import Foundation
 import AppKit
 
+/// 单条应用检测结果：可更新条目（若有）+ 上游当前版本发布时间
+struct EvaluateOutcome {
+    let update: AppUpdate?
+    let releaseDate: Date?
+}
+
 @MainActor
 final class UpdateEngine: ObservableObject {
     @Published var allApps: [InstalledApp] = []
@@ -18,6 +24,8 @@ final class UpdateEngine: ObservableObject {
     @Published var errorBanner: String?
     /// app.id → 开发者名字（空串表示查过但没有）
     @Published var developers: [String: String] = [:]
+    /// app.id → 上游当前版本的发布时间（已是最新页用于展示与排序；取不到为 nil）
+    @Published var releaseDates: [String: Date] = [:]
 
     /// 用户不想再检查的 App（bundle id → 名称）
     @Published var ignoredApps: [String: String] = (UserDefaults.standard.dictionary(forKey: "ignoredApps") as? [String: String]) ?? [:] {
@@ -84,6 +92,7 @@ final class UpdateEngine: ObservableObject {
             return true
         }
         developers = cached.developers ?? [:]
+        releaseDates = cached.releaseDates ?? [:]
         lastCheck = cached.lastCheck
         if !allApps.isEmpty { phase = .finished }
     }
@@ -95,7 +104,8 @@ final class UpdateEngine: ObservableObject {
             lastCheck: lastCheck,
             apps: allApps.map(CachedApp.init),
             updates: updates.map(CachedUpdate.init),
-            developers: developers
+            developers: developers,
+            releaseDates: releaseDates
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -203,14 +213,16 @@ final class UpdateEngine: ObservableObject {
         while index < apps.count {
             let upper = min(index + batch, apps.count)
             let slice = Array(apps[index..<upper])
-            await withTaskGroup(of: AppUpdate?.self) { group in
+            await withTaskGroup(of: (String, EvaluateOutcome).self) { group in
                 for app in slice {
                     group.addTask { [masIDs] in
-                        await Self.evaluate(app: app, masIDs: masIDs, skipStore: skipStore)
+                        let outcome = await Self.evaluate(app: app, masIDs: masIDs, skipStore: skipStore)
+                        return (app.id, outcome)
                     }
                 }
-                for await result in group {
-                    if let result { found.append(result) }
+                for await (id, outcome) in group {
+                    if let result = outcome.update { found.append(result) }
+                    if let date = outcome.releaseDate { self.releaseDates[id] = date }
                 }
             }
             index = upper
@@ -354,9 +366,9 @@ final class UpdateEngine: ObservableObject {
         )
     }
 
-    nonisolated static func evaluate(app: InstalledApp, masIDs: Set<String>, skipStore: Bool = false) async -> AppUpdate? {
+    nonisolated static func evaluate(app: InstalledApp, masIDs: Set<String>, skipStore: Bool = false) async -> EvaluateOutcome {
         // iOS 应用（Wrapper 结构）只能从 App Store 更新，桌面渠道查到的一定是另一个发行版，直接不参与比对
-        if AppScanner.isIOSWrapper(app.path) { return nil }
+        if AppScanner.isIOSWrapper(app.path) { return EvaluateOutcome(update: nil, releaseDate: nil) }
 
         // App Store 装的应用（带 _MASReceipt）只能用商店更新，
         // 同名的 Homebrew / 官网直装版属于另一个发行渠道，版本号不可比，不能拿来提示"有新版本"
@@ -378,81 +390,102 @@ final class UpdateEngine: ObservableObject {
         let brew = await brewAsync
         let github = await githubAsync
 
-        var candidates: [AppUpdate] = []
+        // 收集各渠道可比条目：远端更新（newer）或同版本（same）都保留，
+        // 同版本条目用于取「当前版本的发布时间」供已是最新页展示与排序
+        var raw: [(rel: VersionRelation, update: AppUpdate)] = []
 
-        if !foreignStore, let store,
-           compareVersions(local: app.version, remote: store.version) == .newer {
-            let isMasInstalled = isMasApp || (!store.trackId.isEmpty && masIDs.contains(store.trackId))
-            candidates.append(AppUpdate(
-                app: app,
-                latestVersion: store.version,
-                channel: .appStore,
-                storeID: store.trackId,
-                caskToken: nil,
-                downloadURL: nil,
-                pageURL: store.pageURL,
-                // App Store 应用只能由商店自己安装，第三方无法静默替换，按钮统一走「去商店更新」
-                canAutoInstall: false,
-                note: isMasInstalled ? "App Store 应用，可一键打开商店更新列表" : "该应用不是在 App Store 下载的，需手动更新",
-                releaseNotes: store.releaseNotes,
-                packageSize: store.fileSize,
-                releasedAt: store.releaseDate
-            ))
-        }
-
-        if let brew { candidates.append(brew) }
-
-        if let sparkle,
-           !sparkle.shortVersion.isEmpty,
-           compareVersions(local: app.version, remote: sparkle.shortVersion) == .newer {
-            let hasDownload = sparkle.downloadURL != nil
-            let sparkleSize = await sizeOf(sparkle.downloadURL)
-            candidates.append(AppUpdate(
-                app: app,
-                latestVersion: sparkle.shortVersion,
-                channel: .sparkle,
-                storeID: nil,
-                caskToken: nil,
-                downloadURL: sparkle.downloadURL,
-                pageURL: sparkle.homepage,
-                canAutoInstall: hasDownload,
-                note: hasDownload ? "官网直链，可自动下载安装" : "仅检测到版本，需手动下载",
-                releaseNotes: sparkle.notes,
-                packageSize: sparkleSize,
-                releasedAt: sparkle.pubDate
-            ))
-        }
-
-        if let github,
-           compareVersions(local: app.version, remote: github.version) == .newer {
-            let hasAsset = github.assetURL?.isEmpty == false
-            // API 被限流走网页兜底时拿不到附件字节数，这里补一次（?? 右边不能放 await）
-            let githubSize: Int64?
-            if let known = github.assetSize {
-                githubSize = known
-            } else {
-                githubSize = await sizeOf(github.assetURL)
+        if !foreignStore, let store {
+            let rel = compareVersions(local: app.version, remote: store.version)
+            if rel != .older && rel != .unknown {
+                let isMasInstalled = isMasApp || (!store.trackId.isEmpty && masIDs.contains(store.trackId))
+                raw.append((rel, AppUpdate(
+                    app: app,
+                    latestVersion: store.version,
+                    channel: .appStore,
+                    storeID: store.trackId,
+                    caskToken: nil,
+                    downloadURL: nil,
+                    pageURL: store.pageURL,
+                    // App Store 应用只能由商店自己安装，第三方无法静默替换，按钮统一走「去商店更新」
+                    canAutoInstall: false,
+                    note: isMasInstalled ? "App Store 应用，可一键打开商店更新列表" : "该应用不是在 App Store 下载的，需手动更新",
+                    releaseNotes: store.releaseNotes,
+                    packageSize: store.fileSize,
+                    releasedAt: store.releaseDate
+                )))
             }
-            candidates.append(AppUpdate(
-                app: app,
-                latestVersion: github.version,
-                channel: .github,
-                storeID: nil,
-                caskToken: nil,
-                downloadURL: github.assetURL,
-                pageURL: github.pageURL,
-                canAutoInstall: hasAsset,
-                note: hasAsset ? "GitHub Release 直链，可自动下载安装" : "该 Release 没有安装包附件，需到 GitHub 手动下载",
-                releaseNotes: github.notes,
-                sha256: github.assetSHA256,
-                assetSize: githubSize,
-                releasedAt: github.releasedAt
-            ))
         }
 
-        guard !candidates.isEmpty else { return nil }
+        if let brew { raw.append((.newer, brew)) }
 
-        candidates.sort { a, b in
+        if let sparkle, !sparkle.shortVersion.isEmpty {
+            let rel = compareVersions(local: app.version, remote: sparkle.shortVersion)
+            if rel != .older && rel != .unknown {
+                let hasDownload = sparkle.downloadURL != nil
+                let sparkleSize = await sizeOf(sparkle.downloadURL)
+                raw.append((rel, AppUpdate(
+                    app: app,
+                    latestVersion: sparkle.shortVersion,
+                    channel: .sparkle,
+                    storeID: nil,
+                    caskToken: nil,
+                    downloadURL: sparkle.downloadURL,
+                    pageURL: sparkle.homepage,
+                    canAutoInstall: hasDownload,
+                    note: hasDownload ? "官网直链，可自动下载安装" : "仅检测到版本，需手动下载",
+                    releaseNotes: sparkle.notes,
+                    packageSize: sparkleSize,
+                    releasedAt: sparkle.pubDate
+                )))
+            }
+        }
+
+        if let github {
+            let rel = compareVersions(local: app.version, remote: github.version)
+            if rel != .older && rel != .unknown {
+                let hasAsset = github.assetURL?.isEmpty == false
+                // API 被限流走网页兜底时拿不到附件字节数，这里补一次（?? 右边不能放 await）
+                let githubSize: Int64?
+                if let known = github.assetSize {
+                    githubSize = known
+                } else {
+                    githubSize = await sizeOf(github.assetURL)
+                }
+                raw.append((rel, AppUpdate(
+                    app: app,
+                    latestVersion: github.version,
+                    channel: .github,
+                    storeID: nil,
+                    caskToken: nil,
+                    downloadURL: github.assetURL,
+                    pageURL: github.pageURL,
+                    canAutoInstall: hasAsset,
+                    note: hasAsset ? "GitHub Release 直链，可自动下载安装" : "该 Release 没有安装包附件，需到 GitHub 手动下载",
+                    releaseNotes: github.notes,
+                    sha256: github.assetSHA256,
+                    assetSize: githubSize,
+                    releasedAt: github.releasedAt
+                )))
+            }
+        }
+
+        // 挑更新候选：仅远端更新的条目
+        let chosen = Self.pickUpdate(updatable: raw.filter { $0.rel == .newer }.map(\.update))
+
+        // 当前版本发布时间：优先更新候选自带日期，否则取同版本条目日期（按渠道优先级）
+        let releaseDate = chosen?.releasedAt
+            ?? raw.filter { $0.rel == .same }
+            .sorted { channelPriority($0.update.channel) < channelPriority($1.update.channel) }
+            .first?.update.releasedAt
+
+        return EvaluateOutcome(update: chosen, releaseDate: releaseDate)
+    }
+
+    /// 从更新候选里按版本高低 / 可一键装 / 渠道优先级挑一条
+    private nonisolated static func pickUpdate(updatable: [AppUpdate]) -> AppUpdate? {
+        guard !updatable.isEmpty else { return nil }
+        var sorted = updatable
+        sorted.sort { a, b in
             // 版本高的排前面：b 比 a 新（.newer）说明 a 更旧，a 不能排在前面
             let rel = compareVersions(local: a.latestVersion, remote: b.latestVersion)
             if rel == .newer { return false }
@@ -461,7 +494,7 @@ final class UpdateEngine: ObservableObject {
             if a.canAutoInstall != b.canAutoInstall { return a.canAutoInstall }
             return channelPriority(a.channel) < channelPriority(b.channel)
         }
-        return candidates.first
+        return sorted.first
     }
 
     nonisolated static func channelPriority(_ c: UpdateChannel) -> Int {

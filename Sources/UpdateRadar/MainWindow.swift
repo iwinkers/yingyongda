@@ -134,10 +134,10 @@ struct MainWindow: View {
             list = engine.allApps
                 .filter { !updated.contains($0.id) }
                 .map { RowModel(app: $0, update: nil) }
-                // 按本地包最近更新时间倒序，越近越靠前；取不到时间的排末尾，再按名称兜底
+                // 按上游当前版本发布时间倒序，越近越靠前；取不到再退回本地包时间，最后按名称兜底
                 .sorted { a, b in
-                    let da = a.app.modifiedDate ?? .distantPast
-                    let db = b.app.modifiedDate ?? .distantPast
+                    let da = engine.releaseDates[a.app.id] ?? a.app.modifiedDate ?? .distantPast
+                    let db = engine.releaseDates[b.app.id] ?? b.app.modifiedDate ?? .distantPast
                     if da != db { return da > db }
                     return a.app.name.localizedStandardCompare(b.app.name) == .orderedAscending
                 }
@@ -812,11 +812,12 @@ struct AppRowView: View {
         AppKind.describe(row.app.path)
     }
 
-    /// 版本下面那行：安装包大小 · 更新日期（取不到的就不写）
+    /// 版本下面那行：安装包大小 · 版本发布日期（取不到的就不写）
     private var metaLine: String? {
         var parts: [String] = []
         if let bytes = row.update?.displayBytes { parts.append(SizeText.of(bytes)) }
-        if let date = row.update?.releasedAt { parts.append(DateText.short(date)) }
+        let date = row.update?.releasedAt ?? engine.releaseDates[row.app.id]
+        if let date { parts.append(DateText.short(date)) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 

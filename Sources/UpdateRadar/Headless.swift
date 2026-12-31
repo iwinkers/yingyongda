@@ -128,7 +128,7 @@ enum Headless {
             await withTaskGroup(of: AppUpdate?.self) { group in
                 for app in apps {
                     group.addTask {
-                        await UpdateEngine.evaluate(app: app, masIDs: masIDs, skipStore: skipStore)
+                        await UpdateEngine.evaluate(app: app, masIDs: masIDs, skipStore: skipStore).update
                     }
                 }
                 for await result in group {
@@ -206,7 +206,7 @@ enum Headless {
             let engine = UpdateEngine()
             var found: [AppUpdate] = []
             for app in AppScanner.scan() where app.name.localizedCaseInsensitiveContains(filter) {
-                if let update = await UpdateEngine.evaluate(app: app, masIDs: [], skipStore: true) {
+                if let update = await UpdateEngine.evaluate(app: app, masIDs: [], skipStore: true).update {
                     found.append(update)
                 }
             }
@@ -296,7 +296,7 @@ enum Headless {
             var updates: [AppUpdate] = []
             await withTaskGroup(of: AppUpdate?.self) { group in
                 for app in apps {
-                    group.addTask { await UpdateEngine.evaluate(app: app, masIDs: []) }
+                    group.addTask { await UpdateEngine.evaluate(app: app, masIDs: []).update }
                 }
                 for await r in group { if let r { updates.append(r) } }
             }
