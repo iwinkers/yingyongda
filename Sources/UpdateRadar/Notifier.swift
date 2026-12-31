@@ -30,8 +30,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if enabled { requestAuthorization() }
     }
 
+    /// 仅在系统尚未决定（notDetermined）时才申请；已授权 / 已拒绝都静默，不重复弹框
     func requestAuthorization() {
-        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        center.getNotificationSettings { settings in
+            guard settings.authorizationStatus == .notDetermined else { return }
+            self.center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
     }
 
     /// 检测完成后调用：有新版本才提醒
