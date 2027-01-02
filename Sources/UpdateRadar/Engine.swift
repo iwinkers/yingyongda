@@ -318,6 +318,9 @@ final class UpdateEngine: ObservableObject {
         }
         guard !pending.isEmpty else { return }
 
+        // 一次建 id→下标字典，回写时 O(1) 定位，避免逐条 firstIndex 的 O(n²)
+        let indexById = Dictionary(uniqueKeysWithValues: updates.enumerated().map { ($0.element.id, $0.offset) })
+
         var index = 0
         while index < pending.count {
             let upper = min(index + 6, pending.count)
@@ -328,7 +331,7 @@ final class UpdateEngine: ObservableObject {
                 }
                 for await (id, bytes) in group {
                     guard let bytes, bytes > 0 else { continue }
-                    if let i = updates.firstIndex(where: { $0.id == id }) {
+                    if let i = indexById[id] {
                         updates[i].packageSize = bytes
                     }
                 }

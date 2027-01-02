@@ -18,61 +18,78 @@ enum HTTP {
 // MARK: - 子进程
 
 enum Shell {
+    /// 子进程默认超时：brew / mas / codesign 等一旦挂起，不能把整轮检测永久卡住
+    static let defaultTimeout: TimeInterval = 25
+
     @discardableResult
     static func run(
         _ executable: String,
         _ args: [String],
         env: [String: String]? = nil,
-        onLine: ((String) -> Void)? = nil
+        onLine: ((String) -> Void)? = nil,
+        timeout: TimeInterval = defaultTimeout
     ) async -> (code: Int32, output: String) {
-        await withCheckedContinuation { (cont: CheckedContinuation<(code: Int32, output: String), Never>) in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: executable)
-            process.arguments = args
-            if let env {
-                var e = ProcessInfo.processInfo.environment
-                e.merge(env) { _, new in new }
-                process.environment = e
-            }
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = pipe
-            let lock = NSLock()
-            var buffer = Data()
-            var resumed = false
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = args
+        if let env {
+            var e = ProcessInfo.processInfo.environment
+            e.merge(env) { _, new in new }
+            process.environment = e
+        }
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        let lock = NSLock()
+        var buffer = Data()
+        var resumed = false
 
-            pipe.fileHandleForReading.readabilityHandler = { handle in
-                let chunk = handle.availableData
-                guard !chunk.isEmpty else { return }
-                lock.lock(); buffer.append(chunk); lock.unlock()
-                if let text = String(data: chunk, encoding: .utf8), let onLine {
-                    for line in text.split(separator: "\n") where !line.isEmpty {
-                        onLine(String(line))
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<(code: Int32, output: String), Never>) in
+                pipe.fileHandleForReading.readabilityHandler = { handle in
+                    let chunk = handle.availableData
+                    guard !chunk.isEmpty else { return }
+                    lock.lock(); buffer.append(chunk); lock.unlock()
+                    if let text = String(data: chunk, encoding: .utf8), let onLine {
+                        for line in text.split(separator: "\n") where !line.isEmpty {
+                            onLine(String(line))
+                        }
+                    }
+                }
+
+                process.terminationHandler = { proc in
+                    pipe.fileHandleForReading.readabilityHandler = nil
+                    lock.lock()
+                    let already = resumed
+                    resumed = true
+                    let existing = buffer
+                    lock.unlock()
+                    if already { return }
+                    let tail = pipe.fileHandleForReading.readDataToEndOfFile()
+                    var all = existing
+                    all.append(tail)
+                    let out = String(data: all, encoding: .utf8) ?? ""
+                    cont.resume(returning: (proc.terminationStatus, out))
+                }
+
+                do {
+                    try process.run()
+                } catch {
+                    lock.lock(); resumed = true; lock.unlock()
+                    cont.resume(returning: (-1, error.localizedDescription))
+                    return
+                }
+
+                // 超时兜底：到点还没退出就掐掉，terminationHandler 会正常回收并 resume
+                if timeout > 0 {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                        if process.isRunning { process.terminate() }
                     }
                 }
             }
-
-            process.terminationHandler = { proc in
-                pipe.fileHandleForReading.readabilityHandler = nil
-                lock.lock()
-                let already = resumed
-                resumed = true
-                let existing = buffer
-                lock.unlock()
-                if already { return }
-                let tail = pipe.fileHandleForReading.readDataToEndOfFile()
-                var all = existing
-                all.append(tail)
-                let out = String(data: all, encoding: .utf8) ?? ""
-                cont.resume(returning: (proc.terminationStatus, out))
-            }
-
-            do {
-                try process.run()
-            } catch {
-                lock.lock(); resumed = true; lock.unlock()
-                cont.resume(returning: (-1, error.localizedDescription))
-            }
+        } onCancel: {
+            // 任务被取消时同样杀掉子进程，避免后台残留
+            if process.isRunning { process.terminate() }
         }
     }
 }

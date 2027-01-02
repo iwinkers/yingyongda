@@ -6,11 +6,27 @@ enum PackageSize {
     /// 有的 CDN（如 dl.hdslb.com）对非浏览器 UA 直接回 403，探测时用 Safari 的 UA
     private static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
 
+    /// 同一附件 URL 在一轮检测里可能被探两次（渠道比对 + 补全包大小），内存缓存命中就不再发 HEAD/Range
+    private static let cache: NSCache<NSString, NSNumber> = {
+        let c = NSCache<NSString, NSNumber>()
+        c.countLimit = 200
+        return c
+    }()
+
     static func resolve(_ urlString: String) async -> Int64? {
+        if let hit = cache.object(forKey: urlString as NSString)?.int64Value, hit > 0 {
+            return hit
+        }
         for candidate in candidates(for: urlString) {
             guard let url = URL(string: candidate), url.scheme?.hasPrefix("http") == true else { continue }
-            if let n = await byHEAD(url) { return n }
-            if let n = await byRange(url) { return n }
+            if let n = await byHEAD(url) {
+                cache.setObject(NSNumber(value: n), forKey: urlString as NSString)
+                return n
+            }
+            if let n = await byRange(url) {
+                cache.setObject(NSNumber(value: n), forKey: urlString as NSString)
+                return n
+            }
         }
         return nil
     }

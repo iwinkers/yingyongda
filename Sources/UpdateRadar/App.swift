@@ -17,14 +17,7 @@ enum AppMain {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var engine: UpdateEngine?
-    private var autoTimer: Timer?
     private var appCheckTimer: Timer?
-    private var selfChecking = false
-
-    private var autoUpdateSelf: Bool {
-        get { UserDefaults.standard.bool(forKey: "autoUpdateSelf") }
-        set { UserDefaults.standard.set(newValue, forKey: "autoUpdateSelf") }
-    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = ProcessInfo.processInfo.arguments
@@ -148,7 +141,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await created.checkIfNeeded()
         }
 
-        scheduleSelfUpdateTimer()
         scheduleAutoCheckTimer()
 
         // 普通窗口应用：启动即露出主窗口
@@ -162,21 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
-    // MARK: - 应用搭自身更新（后台静默，不再有菜单栏入口）
-
-    /// 每 6 小时静默检查一次；勾选自动更新时启动 30 秒后先跑一轮
-    private func scheduleSelfUpdateTimer() {
-        let timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.runAutoSelfUpdate() }
-        }
-        timer.tolerance = 600
-        autoTimer = timer
-        if autoUpdateSelf {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
-                self?.runAutoSelfUpdate()
-            }
-        }
-    }
+    // MARK: - 定时重扫第三方应用更新
 
     /// 开了自动更新时，每 3 小时重新扫一轮（扫完 checkAll 内部会接着自动装）
     private func scheduleAutoCheckTimer() {
@@ -188,26 +166,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         timer.tolerance = 300
         appCheckTimer = timer
-    }
-
-    private func runAutoSelfUpdate() {
-        guard autoUpdateSelf, !selfChecking else { return }
-        selfChecking = true
-        Task { @MainActor in
-            let result = await SelfUpdate.check()
-            selfChecking = false
-            guard case .newer(_, let hasPackage) = result, hasPackage,
-                  let info = SelfUpdate.pendingRelease else { return }
-            engine?.appendLog("应用搭发现新版本，自动更新")
-            do {
-                try await SelfUpdate.install(info) { [weak self] phase in
-                    self?.engine?.appendLog("应用搭自更新：\(phase)")
-                }
-                NSApp.terminate(nil)
-            } catch {
-                engine?.appendLog("应用搭自更新失败：\(error.localizedDescription)")
-            }
-        }
     }
 
     @objc private func resetSidebarOrderFromMenu(_ sender: Any?) {

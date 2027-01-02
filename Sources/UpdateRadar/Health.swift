@@ -202,10 +202,13 @@ final class HealthChecker: ObservableObject {
 /// 避免第一次等那十几秒（体积要遍历几十万个文件、codesign 要验每个签名，都省不掉）
     nonisolated static func warmSizes(_ paths: [String]) {
         _ = diskBytesBatch(paths)
-        // 签名结论一样按包 mtime 缓存，这里顺带把没缓存过的验一遍
-        DispatchQueue.concurrentPerform(iterations: paths.count) { i in
-            let url = URL(fileURLWithPath: paths[i])
-            if !hasReceipt(url) { _ = signatureProblem(url) }
+        // 验签每个包都 fork 一次 codesign，并发不能跟文件遍历一样放开，限到 8 路避免瞬时起几十个进程
+        let slots = min(8, max(1, paths.count))
+        DispatchQueue.concurrentPerform(iterations: slots) { slot in
+            for i in stride(from: slot, to: paths.count, by: slots) {
+                let url = URL(fileURLWithPath: paths[i])
+                if !hasReceipt(url) { _ = signatureProblem(url) }
+            }
         }
     }
 

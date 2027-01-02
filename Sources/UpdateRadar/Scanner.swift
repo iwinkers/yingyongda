@@ -119,9 +119,7 @@ enum AppScanner {
     }
 
     private static func readFeedURL(in dict: [String: Any]) -> String? {
-        if let s = dict["SUFeedURL"] as? String, !s.isEmpty { return s }
-        // 部分应用把 Sparkle 配置写在嵌套 plist 里
-        if let s = dict["SUFeedURL"] as? String { return s }
-        return nil
+        guard let s = dict["SUFeedURL"] as? String, !s.isEmpty else { return nil }
+        return s
     }
 }

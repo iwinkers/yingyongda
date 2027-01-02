@@ -56,7 +56,7 @@ struct AppUpdate: Identifiable, Hashable {
     var releaseNotes: String? = nil
     /// Homebrew cask 提供的安装包校验值
     var sha256: String? = nil
-    /// 安装包字节数（GitHub Release 会给出，用于下载进度）
+    /// GitHub Release 附件自带的字节数（缓存时单独保留，避免重启后回落到二次探测值）
     var assetSize: Int64? = nil
     /// 更新包字节数（App Store 查询 / HEAD 探测得到，用于列表展示）
     var packageSize: Int64? = nil
@@ -152,7 +152,9 @@ struct CachedUpdate: Codable {
     let note: String?
     let releaseNotes: String?
     let sha256: String?
-    /// 更新包大小，重启后仍能显示
+    /// GitHub 附件自带体积
+    let assetSize: Int64?
+    /// 探测得到的安装包体积，重启后仍能显示
     let packageSize: Int64?
     /// 该版本的发布日期
     let releasedAt: Date?
@@ -169,7 +171,8 @@ struct CachedUpdate: Codable {
         self.note = update.note
         self.releaseNotes = update.releaseNotes
         self.sha256 = update.sha256
-        self.packageSize = update.displayBytes
+        self.assetSize = update.assetSize
+        self.packageSize = update.packageSize
         self.releasedAt = update.releasedAt
     }
 
@@ -187,6 +190,7 @@ struct CachedUpdate: Codable {
             note: note,
             releaseNotes: releaseNotes,
             sha256: sha256,
+            assetSize: assetSize,
             packageSize: packageSize,
             releasedAt: releasedAt
         )

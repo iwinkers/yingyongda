@@ -1,11 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// 窗口背景设置
-/// 默认透明：窗口本身不铺底色，侧边栏的材料会采到桌面（毛玻璃会跟着桌面动）
-/// 开启后整窗不透明：铺一层窗口底色，桌面里动的东西不会再透进来
+/// 窗口背景：窗口本身不铺底色，侧边栏的材料会采到桌面（毛玻璃跟着桌面动）
 enum WindowAppearance {
-    static let key = "opaqueWindowBackground"
     /// 侧边栏透明度：1 = 全透（只剩系统毛玻璃），0 = 完全实色挡住桌面
     static let sidebarKey = "sidebarTransparency"
 
@@ -15,15 +12,11 @@ enum WindowAppearance {
         return min(max(d.double(forKey: sidebarKey), 0), 1)
     }
 
-    static var isOpaque: Bool {
-        UserDefaults.standard.bool(forKey: key)
-    }
-
     /// 把当前设置应用到指定窗口
     static func apply(to window: NSWindow?) {
         guard let w = window else { return }
-        w.isOpaque = isOpaque
-        w.backgroundColor = isOpaque ? .windowBackgroundColor : .clear
+        w.isOpaque = false
+        w.backgroundColor = .clear
     }
 
     /// 设置变化后立刻作用于已打开的窗口

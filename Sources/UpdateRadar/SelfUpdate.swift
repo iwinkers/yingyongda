@@ -159,7 +159,7 @@ enum SelfUpdate {
         report("正在解包…")
         let unpacked = work.appendingPathComponent("unpacked", isDirectory: true)
         try fm.createDirectory(at: unpacked, withIntermediateDirectories: true)
-        let unzip = await Shell.run("/usr/bin/ditto", ["-x", "-k", archive.path, unpacked.path])
+        let unzip = await Shell.run("/usr/bin/ditto", ["-x", "-k", archive.path, unpacked.path], timeout: 180)
         guard unzip.code == 0 else {
             throw SelfInstallError.unpackFailed(String(unzip.output.suffix(200)))
         }

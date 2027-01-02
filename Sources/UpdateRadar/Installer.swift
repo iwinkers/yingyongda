@@ -399,7 +399,7 @@ enum CurlDownloader {
         let r = await Shell.run("/usr/bin/hdiutil", [
             "attach", "-nobrowse", "-readonly", "-noverify",
             "-mountpoint", mountPoint.path, archive.path
-        ])
+        ], timeout: 180)
         return (r.code == 0, r.output)
     }
 
@@ -552,7 +552,7 @@ enum CurlDownloader {
         var mounted: String?
 
         if ext == "zip" {
-            let r = await Shell.run("/usr/bin/ditto", ["-x", "-k", archive.path, unpackDir.path])
+            let r = await Shell.run("/usr/bin/ditto", ["-x", "-k", archive.path, unpackDir.path], timeout: 180)
             guard r.code == 0 else { throw InstallError.unpackFailed(r.output.suffix(300).description) }
             candidateApp = findApp(in: unpackDir)
         } else if ["xz", "gz", "tgz", "bz2"].contains(ext) {
@@ -562,14 +562,14 @@ enum CurlDownloader {
             if fname.hasSuffix(".tar.gz") || fname.hasSuffix(".tgz") { flag = "-xzf" }
             else if fname.hasSuffix(".tar.bz2") { flag = "-xjf" }
             else { flag = "-xJf" }
-            let r = await Shell.run("/usr/bin/tar", [flag, archive.path, "-C", unpackDir.path])
+            let r = await Shell.run("/usr/bin/tar", [flag, archive.path, "-C", unpackDir.path], timeout: 180)
             guard r.code == 0 else { throw InstallError.unpackFailed(r.output.suffix(300).description) }
             candidateApp = findApp(in: unpackDir)
         } else if ext == "pkg" || ext == "mpkg" {
             // 少数项目（如 Open Screen Sharing）只发 pkg：解开载荷直接取里面的 .app，不用管理员密码
             // pkgutil 要求目标目录不存在，单独给它一个子目录
             let pkgRoot = unpackDir.appendingPathComponent("pkgroot", isDirectory: true)
-            let r = await Shell.run("/usr/sbin/pkgutil", ["--expand-full", archive.path, pkgRoot.path])
+            let r = await Shell.run("/usr/sbin/pkgutil", ["--expand-full", archive.path, pkgRoot.path], timeout: 180)
             guard r.code == 0 else { throw InstallError.unpackFailed(r.output.suffix(300).description) }
             candidateApp = findApp(in: unpackDir)
         } else if ext == "dmg" || ext == "img" {
@@ -595,7 +595,7 @@ enum CurlDownloader {
                 throw InstallError.unpackFailed("磁盘映像中未找到 .app")
             }
             let copyDest = unpackDir.appendingPathComponent(found.lastPathComponent)
-            let cp = await Shell.run("/usr/bin/ditto", [found.path, copyDest.path])
+            let cp = await Shell.run("/usr/bin/ditto", [found.path, copyDest.path], timeout: 180)
             _ = await Shell.run("/usr/bin/hdiutil", ["detach", mountPoint.path, "-force"])
             mounted = nil
             guard cp.code == 0 else { throw InstallError.unpackFailed(cp.output.suffix(300).description) }
@@ -655,7 +655,7 @@ enum CurlDownloader {
 
         // 5. 写入新版本
         report("正在安装…", nil)
-        let install = await Shell.run("/usr/bin/ditto", [newApp.path, app.path.path])
+        let install = await Shell.run("/usr/bin/ditto", [newApp.path, app.path.path], timeout: 180)
         guard install.code == 0 else {
             // 回滚
             try? fm.moveItem(at: backup, to: app.path)
